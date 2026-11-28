@@ -8,7 +8,7 @@
 // Flow:
 //   1. Resolve `<notisId>.fips` at the gateway's DNS when `--name` is
 //      given (the scenario already resolved it in step 1; `--name`
-//      is kept for a reader running the script by hand) — a Node
+//      is kept for an operator running the script directly) — a Node
 //      `node:dns` `Resolver` with the gateway's LAN address as its
 //      server.
 //   2. Start the mesh client with pub1 alone as first contact at
@@ -46,13 +46,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // MESH_INTERFACE → Acceptance — the state wait bound. Pub1's first dial
-// may fail while the gateway's daemon makes its session to pub1
-// (measured 2026-11-28, 1 of 3 first packets lost at session set-up),
-// and the client retries on its own `RETRY_BASE_MS` + jitter cadence.
-// Bound: three whole checks + four retries' whole upper bound (5 + 10
-// + 20 + 40 s) + 30 s for the daemon's session + the first dial. 180 s
-// is the outer bound the scenario passes to `execIn`; the client runs
-// within it and reads a shorter one here.
+// may fail while the gateway's daemon makes its session to pub1 (the
+// daemon's session set-up drops first packets), and the client retries
+// on its own `RETRY_BASE_MS` + jitter cadence. Bound: three whole
+// checks + four retries' whole upper bound (5 + 10 + 20 + 40 s) +
+// 30 s for the daemon's session + the first dial. 180 s is the outer
+// bound the scenario passes to `execIn`; the client runs within it
+// and reads a shorter one here.
 const STATE_WAIT_MS = 150_000;
 const POLL_MS = 500;
 
@@ -173,8 +173,9 @@ async function main() {
   const { startMeshClient } = await import('@dagsocial/web/mesh');
 
   // Optional DNS pass — the scenario resolved the name in step 1; this
-  // arm is for a hand run. `--dns-server` picks the gateway's LAN DNS
-  // address; `node:dns`'s `Resolver` sends the query to that server.
+  // arm is for a direct run. `--dns-server` picks the gateway's LAN
+  // DNS address; `node:dns`'s `Resolver` sends the query to that
+  // server.
   if (args.name !== null) {
     try {
       const addr = await resolveAaaa(args.name, args.dnsServer);

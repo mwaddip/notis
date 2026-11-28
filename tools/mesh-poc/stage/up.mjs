@@ -138,8 +138,8 @@ function userWrap(ns, env, binary = NODE_ABS) {
 // without a separate SECBIT_KEEP_CAPS flag. `setpriv` starts as root
 // (the outer `sudo ip netns exec` already is), and the inner `env` +
 // `node` see `cap_net_admin` in permitted + inheritable + ambient
-// (`CapInh=CapPrm=CapEff=CapAmb=0x1000`, measured by hand). The
-// child's own `socat`/`ip` spawns inherit it unchanged.
+// (`CapInh=CapPrm=CapEff=CapAmb=0x1000`). The child's own
+// `socat`/`ip` spawns inherit it unchanged.
 function capsWrap(ns, env, cap, binary = NODE_ABS) {
   return [
     'sudo', 'ip', 'netns', 'exec', ns,
@@ -1058,9 +1058,9 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   // on the gateway's `fips-gateway` NAT, which rewrites to pub1.
   log.shell('sudo', ['ip', '-n', lanNs, 'route', 'add', gatewayHost.gateway.pool, 'via', gatewayHost.gateway.lanAddr], { privileged: true });
 
-  // The gateway's sysctls (measured 2026-11-28 by hand): IPv6 forwarding
-  // on and proxy_ndp on. Without proxy_ndp the LAN's neighbors do not
-  // learn the pool's addresses live on the gateway.
+  // The gateway's sysctls: IPv6 forwarding on and proxy_ndp on.
+  // Without proxy_ndp the LAN's neighbors do not learn the pool's
+  // addresses live on the gateway.
   log.shell('sudo', ['ip', 'netns', 'exec', gatewayNs, 'sysctl', '-w', 'net.ipv6.conf.all.forwarding=1'], { privileged: true });
   log.shell('sudo', ['ip', 'netns', 'exec', gatewayNs, 'sysctl', '-w', 'net.ipv6.conf.all.proxy_ndp=1'], { privileged: true });
 
@@ -1120,10 +1120,8 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   ];
   log.spawn(gatewayArgv, { description: 'fips:gateway', logPath: logPathFor('fips:gateway') });
   recordWait(`fips:gateway writes ${gatewayFipsctlSock} and logs "fips-gateway running"`);
-  // Dry-run records this socket path and the removals for a reader.
   log.records.push(`[plan] fips-gateway writes ${gatewayFipsctlSock} and creates /run/fips itself; teardown removes both`);
-  // Document the observation for main (the first packet lost measurement):
-  log.records.push(`[plan] step 2's client waits on its own retry; the gateway's first inbound datagram may be lost while the daemon makes its session (measured 2026-11-28)`);
+  log.records.push(`[plan] step 2's client waits on its own retry; the gateway's first inbound datagram may be lost while the daemon makes its session`);
 }
 
 // -----------------------------------------------------------------------

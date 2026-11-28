@@ -62,8 +62,7 @@ function requireSocketPath(name, path) {
   }
   // v0.5.3's UNIX-domain socket path rides through `bind(2)`; the
   // kernel's `SUN_LEN` is 108 bytes (`include/uapi/linux/un.h` on Linux
-  // ≥ 2.0). A longer path fails at bind, measured 2026-11-28 against
-  // a longer `XDG_RUNTIME_DIR` by hand.
+  // ≥ 2.0). A longer path fails at bind.
   if (path.length > 108) {
     throw new Error(`${name}: controlSocketPath is ${path.length} bytes, over SUN_LEN (108): ${path}`);
   }

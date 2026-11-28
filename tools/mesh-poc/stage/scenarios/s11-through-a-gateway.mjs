@@ -10,8 +10,8 @@
 // Four sub-steps, in order:
 //   1. The gateway answers pub1's name. `dig AAAA <pub1's npub>.fips` at
 //      the gateway's DNS answers an address inside the pool. The pool is
-//      the gateway's `fips.yaml` `gateway.pool` (`fd01::/112`, measured
-//      2026-11-28 against v0.5.3 by hand). `verdictS11Resolve`.
+//      the gateway's `fips.yaml` `gateway.pool` (`fd01::/112`, v0.5.3's
+//      default). `verdictS11Resolve`.
 //   2. Probes byte for byte, reached at the pool address. The miner is
 //      paused (SIGSTOP on its leaves) so `/blocks/current` and the proof
 //      route do not move between the mesh probe and the direct read.
@@ -65,8 +65,7 @@ const LAN_HOST = 'lanclient';
 // MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its
 // operator turns it on" — the pool the gateway's `fips.yaml` names and
 // the gateway's LAN DNS address. The two values are fixed by the
-// gateway's configuration (measured 2026-11-28 by hand: `fd01::/112` and
-// `[2001:db8:1::1]:53`).
+// gateway's configuration: `fd01::/112` and `[2001:db8:1::1]:53`.
 const POOL_PREFIX = 'fd01::/112';
 const GATEWAY_LAN_ADDR = '2001:db8:1::1';
 // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the
