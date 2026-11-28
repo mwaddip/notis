@@ -1217,11 +1217,13 @@ export class NetNode {
       });
     }
     } catch (err) {
+      // The host is only kept when the stack is built right after it,
+      // on the same line of control before this `try` — a non-null
+      // host means a non-null stack, and the stack's `stop()` stops
+      // the host.
       if (fipsStack !== null) {
         try { await fipsStack.stop(); } catch { /* already */ }
         this.fipsStack = null;
-      } else if (fipsIpv6Host !== null) {
-        try { await fipsIpv6Host.stop(); } catch { /* already */ }
       }
       throw err;
     }

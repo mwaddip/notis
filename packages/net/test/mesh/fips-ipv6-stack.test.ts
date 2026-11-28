@@ -7,7 +7,7 @@
 // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh
 // address and announces it nowhere".
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +29,25 @@ import {
 } from '@dagsocial/validation';
 
 import { multiaddr } from '@multiformats/multiaddr';
+
+// A module-level knob the mock reads. Set it before a `new
+// NetNode(...).start()` call to make `createLibp2p` reject at
+// construction. Zero means no change — the default, used by every
+// other case.
+let createLibp2pShouldThrow = false;
+
+vi.mock('libp2p', async () => {
+  const actual = await vi.importActual<typeof import('libp2p')>('libp2p');
+  return {
+    ...actual,
+    createLibp2p: async (opts: Parameters<typeof actual.createLibp2p>[0]) => {
+      if (createLibp2pShouldThrow) {
+        throw new Error('createLibp2p-construction-throw');
+      }
+      return actual.createLibp2p(opts);
+    },
+  };
+});
 
 import { NetNode } from '../../src/index.js';
 import type { NetValidators, MeshConfig } from '../../src/index.js';
@@ -429,38 +448,35 @@ describe('MESH_INTERFACE → FIPS: a start that throws stops the IPv6 host', () 
     dirs.length = 0;
   });
 
-  it('a createLibp2p that cannot bind stops the host before the throw leaves start', async () => {
+  it('a createLibp2p that throws at construction stops the host before the throw leaves start', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
     const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-starthrow-'));
     dirs.push(dir);
     const fake = buildFakeHost({ meshAddress: '::1', startAnswers: true });
-    // An IPv4 listen whose port is held by a TCP server in this process
-    // makes libp2p's TCP transport throw at `listen()`. The port is
-    // reserved on `127.0.0.1` with `listen(port, '127.0.0.1')`, so a
-    // second listen on the same address throws `EADDRINUSE`.
-    const held = createServer();
-    await new Promise<void>((r) => held.listen(0, '127.0.0.1', r));
-    const takenPort = (held.address() as AddressInfo).port;
+    createLibp2pShouldThrow = true;
     try {
       const node = makeNode({
         nodeKey: generateKeyPair(),
-        listenAddrs: `/ip4/127.0.0.1/tcp/${takenPort}`,
+        listenAddrs: '/ip4/127.0.0.1/tcp/0',
         mesh: publicMeshOn(dir, up.base, true),
       }, () => fake);
       let err: Error | null = null;
       await node.start().catch((e) => { err = e as Error; });
       expect(err).not.toBeNull();
+      expect(err!.message).toContain('createLibp2p-construction-throw');
       // The fake's `start` ran; `stop` was called once — on the throw
-      // path. `attach` was never reached (the stack was built but
-      // never attached, since `createLibp2p` threw before that).
+      // path, through `fipsStack.stop()`. `attach` was never reached
+      // (the stack was built but never attached, since `createLibp2p`
+      // threw before that).
       const kinds = fake.calls.map((c) => c.kind);
       const startCount = kinds.filter((k) => k === 'start').length;
       const stopCount = kinds.filter((k) => k === 'stop').length;
       expect(startCount).toBe(1);
       expect(stopCount).toBe(1);
+      expect(kinds).not.toContain('attach');
     } finally {
-      await new Promise<void>((r) => held.close(() => r()));
+      createLibp2pShouldThrow = false;
     }
   }, 30_000);
 });
