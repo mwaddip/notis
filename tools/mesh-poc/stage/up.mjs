@@ -28,6 +28,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { loadNodeKey } from '@dagsocial/net';
 import { CommandLog, isProcessAlive } from './lib/commands.mjs';
 import { readTopology, natRouters, publicMeshHosts, hostsBehindBrowserNat } from './lib/topology.mjs';
+import { renderGatewayYaml } from './lib/gateway-yaml.mjs';
 import { buildPageConfig, buildIdentitiesOut, peerIdStringOf } from './lib/config.mjs';
 import { generateStageCerts } from './lib/pebble-certs.mjs';
 import { buildPebbleConfig } from './lib/pebble-config.mjs';
@@ -975,51 +976,27 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   log.shell('sudo', ['sh', '-c', `mkdir -p ${gatewayRunDir}`], { privileged: true });
   log.shell('sh', ['-c', `test -x ${fipsGatewayBin}`]);
 
-  // Write the gateway's fips.yaml. The configuration is the one measured
-  // 2026-11-28 by hand to carry a packet (`prompts/au1-unit2-measurements.md
-  // → Step 4 — the gateway by hand`): TUN + DNS + UDP at the internet
-  // address, gateway block with the pool, LAN interface and DNS listen,
-  // one static peer at the stranger's address so pub1 is reached through
-  // stranger → pub1.
-  const yamlBody = [
-    '# MESH_INTERFACE → Acceptance → "Through a gateway"',
-    'node:',
-    '  identity:',
-    '    persistent: true',
-    'tun:',
-    '  enabled: true',
-    '  name: fips0',
-    '  mtu: 1280',
-    'dns:',
-    '  enabled: true',
-    '  port: 5354',
-    'transports:',
-    '  udp:',
-    `    bind_addr: "${gatewayHost.addr}:${gatewayHost.gateway.udpPort}"`,
-    '    accept_connections: true',
-    'gateway:',
-    '  enabled: true',
-    `  pool: "${gatewayHost.gateway.pool}"`,
-    `  lan_interface: "vp-${gatewayHost.gateway.lanVeth}"`,
-    '  dns:',
-    `    listen: "${gatewayHost.gateway.dnsListen}"`,
-    `    upstream: "${gatewayHost.gateway.dnsUpstream}"`,
-    '    ttl: 60',
-    'peers:',
-    `  - "${strangerCfg.npub}@${strangerHost.addr}:${strangerHost.fips.udpPort}"`,
-    '',
-  ].join('\n');
+  // The LAN veth — one end in gateway's namespace, the other in
+  // lanclient's. The gateway side holds 2001:db8:1::1/64; the client
+  // side holds 2001:db8:1::2/64. `nodad` on both addresses so IPv6 DAD
+  // does not race the first dial. `lanVethGateway` is the one name the
+  // gateway's `fips.yaml` names as `gateway.lan_interface`, so the
+  // translator binds to the interface the plan creates.
+  const lanVethGateway = `v-${gatewayHost.gateway.lanVeth}`;
+  const lanVethClient = `v-${gatewayHost.gateway.lanVeth}-c`;
+
+  // Write the gateway's fips.yaml. `MESH_INTERFACE → Acceptance →
+  // "Through a gateway"`: TUN + DNS + UDP at the internet address, a
+  // gateway block with the pool, LAN interface and DNS listen, one
+  // static peer at the stranger's address so pub1 is reached through
+  // stranger → pub1. The peer's shape — an object with `npub`, `alias`,
+  // `addresses` and `connect_policy` — is v0.5.3's `PeerConfig`'s rule
+  // (a struct with `deny_unknown_fields` and no string shorthand).
+  const yamlBody = renderGatewayYaml(gatewayHost, strangerCfg.npub, strangerHost, lanVethGateway);
   const yamlPlan = `[plan] write ${gatewayYamlPath}`;
   log.records.push(yamlPlan);
   if (dryRun) process.stdout.write(yamlPlan + '\n');
   else writeFileSync(gatewayYamlPath, yamlBody);
-
-  // The LAN veth — one end in gateway's namespace, the other in
-  // lanclient's. The gateway side holds 2001:db8:1::1/64; the client
-  // side holds 2001:db8:1::2/64. `nodad` on both addresses so IPv6 DAD
-  // does not race the first dial.
-  const lanVethGateway = `v-${gatewayHost.gateway.lanVeth}`;
-  const lanVethClient = `v-${gatewayHost.gateway.lanVeth}-c`;
   log.shell('sudo', ['ip', '-n', gatewayNs, 'link', 'add', lanVethGateway, 'type', 'veth', 'peer', 'name', lanVethClient, 'netns', lanNs], { privileged: true });
   log.shell('sudo', ['ip', '-n', gatewayNs, 'addr', 'add', `${gatewayHost.gateway.lanAddr}/64`, 'nodad', 'dev', lanVethGateway], { privileged: true });
   log.shell('sudo', ['ip', '-n', gatewayNs, 'link', 'set', lanVethGateway, 'up'], { privileged: true });
