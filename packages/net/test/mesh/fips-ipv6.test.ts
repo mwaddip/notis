@@ -179,7 +179,7 @@ function recomputeIcmpv6Checksum(reply: Uint8Array): number {
 
 describe('MESH_INTERFACE → FIPS: the mesh address of a key', () => {
   // MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its operator turns it on"
-  it.fails('fd followed by the first 15 bytes of fips-ts\'s deriveNodeAddr, and meshAddressText writes it as RFC 5952', () => {
+  it('fd followed by the first 15 bytes of fips-ts\'s deriveNodeAddr, and meshAddressText writes it as RFC 5952', () => {
     const own = meshAddressOf(OWN_XONLY);
     expect(toHex(own)).toBe(toHex(OWN_MESH));
     const sender = meshAddressOf(SENDER_KEY);
@@ -194,7 +194,7 @@ describe('MESH_INTERFACE → FIPS: the mesh address of a key', () => {
 
 describe('MESH_INTERFACE → FIPS: compress and decompress on FIPS_IPV6_PORT', () => {
   // MESH_INTERFACE → FIPS → "IPv6 rides FSP port FIPS_IPV6_PORT, compressed as the original compresses it"
-  it.fails('a port 256 payload decompresses to its packet, and a packet compresses back to its payload', () => {
+  it('a port 256 payload decompresses to its packet, and a packet compresses back to its payload', () => {
     const decompressed = decompressIpv6(DAEMON_ECHO_PAYLOAD, SENDER_MESH, OWN_MESH);
     expect(decompressed).not.toBeNull();
     expect(toHex(decompressed!)).toBe(toHex(DAEMON_ECHO_PACKET));
@@ -203,7 +203,7 @@ describe('MESH_INTERFACE → FIPS: compress and decompress on FIPS_IPV6_PORT', (
     expect(toHex(compressed!)).toBe(toHex(DAEMON_ECHO_PAYLOAD));
   });
 
-  it.fails('null for a payload shorter than 7 bytes or not beginning with 0x00; null for a packet shorter than 40 bytes or of version 4', () => {
+  it('null for a payload shorter than 7 bytes or not beginning with 0x00; null for a packet shorter than 40 bytes or of version 4', () => {
     expect(decompressIpv6(new Uint8Array(6), SENDER_MESH, OWN_MESH)).toBeNull();
     const badLead = new Uint8Array(10);
     badLead[0] = 0x01;
@@ -217,14 +217,14 @@ describe('MESH_INTERFACE → FIPS: compress and decompress on FIPS_IPV6_PORT', (
 
 describe('MESH_INTERFACE → FIPS: the filter', () => {
   // MESH_INTERFACE → FIPS → "From the mesh, the node's kernel sees only what the node serves there"
-  it.fails('admits UDP to FIPS_IPV6_WEBRTC_PORT and ICMPv6 Echo Request for this node', () => {
+  it('admits UDP to FIPS_IPV6_WEBRTC_PORT and ICMPv6 Echo Request for this node', () => {
     const udp = buildIpv6({ nextHeader: 17, src: SENDER_MESH, dst: OWN_MESH, upper: udpUpper(FIPS_IPV6_WEBRTC_PORT, 16) });
     expect(admitFromMesh(udp, OWN_MESH)).toBe(true);
     const echo = buildIpv6({ nextHeader: 58, src: SENDER_MESH, dst: OWN_MESH, upper: icmpv6Upper(128, 32) });
     expect(admitFromMesh(echo, OWN_MESH)).toBe(true);
   });
 
-  it.fails('drops TCP to another port, UDP to another port, ICMPv6 Router Solicitation (133), an Echo Request for another address, and a packet whose payload-length field disagrees with its length', () => {
+  it('drops TCP to another port, UDP to another port, ICMPv6 Router Solicitation (133), an Echo Request for another address, and a packet whose payload-length field disagrees with its length', () => {
     const tcp = buildIpv6({ nextHeader: 6, src: SENDER_MESH, dst: OWN_MESH, upper: udpUpper(3000, 12) });
     expect(admitFromMesh(tcp, OWN_MESH)).toBe(false);
     const udpOther = buildIpv6({ nextHeader: 17, src: SENDER_MESH, dst: OWN_MESH, upper: udpUpper(3000, 8) });
@@ -239,14 +239,14 @@ describe('MESH_INTERFACE → FIPS: the filter', () => {
     expect(admitFromMesh(udpBadLen, OWN_MESH)).toBe(false);
   });
 
-  it.fails('drops a packet whose next header is Hop-by-Hop, Routing or Destination Options', () => {
+  it('drops a packet whose next header is Hop-by-Hop, Routing or Destination Options', () => {
     for (const nh of [0, 43, 60]) {
       const p = buildIpv6({ nextHeader: nh, src: SENDER_MESH, dst: OWN_MESH, upper: new Uint8Array(16) });
       expect(admitFromMesh(p, OWN_MESH)).toBe(false);
     }
   });
 
-  it.fails('admits a first fragment of UDP to FIPS_IPV6_WEBRTC_PORT and drops a first fragment of TCP or one too short to hold its UDP header; a later fragment for this node passes and one for another address is dropped', () => {
+  it('admits a first fragment of UDP to FIPS_IPV6_WEBRTC_PORT and drops a first fragment of TCP or one too short to hold its UDP header; a later fragment for this node passes and one for another address is dropped', () => {
     // First fragment carrying UDP header to FIPS_IPV6_WEBRTC_PORT — admit.
     const firstUdp = buildIpv6({
       nextHeader: 44,
@@ -311,7 +311,7 @@ describe('MESH_INTERFACE → FIPS: the filter', () => {
 
 describe('MESH_INTERFACE → FIPS: Destination Unreachable', () => {
   // MESH_INTERFACE → FIPS → "The node answers; it opens nothing"
-  it.fails('type 1 code 3 from this node to the invoking packet source, carrying the packet\'s start, its checksum verifies, and a 1280-byte invoking packet makes a reply of at most 1280 bytes', () => {
+  it('type 1 code 3 from this node to the invoking packet source, carrying the packet\'s start, its checksum verifies, and a 1280-byte invoking packet makes a reply of at most 1280 bytes', () => {
     const reply = destinationUnreachable(DAEMON_ECHO_PACKET, OWN_MESH);
     // IPv6 header
     expect(reply[0]! >> 4).toBe(6);
@@ -347,7 +347,7 @@ describe('MESH_INTERFACE → FIPS: Destination Unreachable', () => {
 
 describe('MESH_INTERFACE → FIPS: fragmentation past FIPS_IPV6_PATH_MTU', () => {
   // MESH_INTERFACE → FIPS → "The node's packets fit the narrowest default path"
-  it.fails('a 1280-byte UDP packet fragments into pieces of at most FIPS_IPV6_PATH_MTU that reassemble to it; a 1203-byte packet is answered whole; every fragment but the last carries a multiple of 8 bytes after its Fragment header', () => {
+  it('a 1280-byte UDP packet fragments into pieces of at most FIPS_IPV6_PATH_MTU that reassemble to it; a 1203-byte packet is answered whole; every fragment but the last carries a multiple of 8 bytes after its Fragment header', () => {
     const udpBody = new Uint8Array(1240);
     for (let i = 0; i < udpBody.length; i++) udpBody[i] = i & 0xff;
     udpBody[2] = (FIPS_IPV6_WEBRTC_PORT >> 8) & 0xff;
@@ -375,7 +375,7 @@ describe('MESH_INTERFACE → FIPS: fragmentation past FIPS_IPV6_PATH_MTU', () =>
     expect(bytesEq(whole[0]!, udpPathMtu)).toBe(true);
   });
 
-  it.fails('a 1280-byte packet whose next header is Fragment splits into sub-fragments that keep its identification and original next header, more-fragments flag on the last, and offsets counted from its own', () => {
+  it('a 1280-byte packet whose next header is Fragment splits into sub-fragments that keep its identification and original next header, more-fragments flag on the last, and offsets counted from its own', () => {
     const inputOffset = 320; // in 8-byte units
     const identification = 0xfeedface;
     const fragBody = new Uint8Array(1232);
@@ -386,7 +386,7 @@ describe('MESH_INTERFACE → FIPS: fragmentation past FIPS_IPV6_PATH_MTU', () =>
       dst: SENDER_MESH,
       upper: concatBytes(
         fragmentHeader({ nextHeader: 17, offset: inputOffset, more: true, identification }),
-        fragBody.subarray(0, 1224),
+        fragBody,
       ),
     });
     expect(inputFragment.length).toBe(1280);
@@ -411,7 +411,7 @@ describe('MESH_INTERFACE → FIPS: fragmentation past FIPS_IPV6_PATH_MTU', () =>
     expect(lastOffWord & 0x01).toBe(1); // keeps the input's more-fragments flag
   });
 
-  it.fails('each fragment compresses and decompresses back to itself', () => {
+  it('each fragment compresses and decompresses back to itself', () => {
     const udpBody = new Uint8Array(1240);
     udpBody[2] = (FIPS_IPV6_WEBRTC_PORT >> 8) & 0xff;
     udpBody[3] = FIPS_IPV6_WEBRTC_PORT & 0xff;
@@ -431,7 +431,7 @@ describe('MESH_INTERFACE → FIPS: fragmentation past FIPS_IPV6_PATH_MTU', () =>
 
 describe('MESH_INTERFACE → FIPS: the mesh address cache', () => {
   // MESH_INTERFACE → FIPS → "The node answers; it opens nothing"
-  it.fails('holds at most its cap, drops the least recently used, and a learn or keyOf of an entry moves it to the most recent place', () => {
+  it('holds at most its cap, drops the least recently used, and a learn or keyOf of an entry moves it to the most recent place', () => {
     const cache = new MeshAddressCache(3);
     const addrA = fromHex('fd000000000000000000000000000000');
     const addrB = fromHex('fd010000000000000000000000000000');
