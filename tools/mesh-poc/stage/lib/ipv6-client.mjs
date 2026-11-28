@@ -42,7 +42,6 @@
 // `main()`, so a `node -e "import(url)"` reaches no runtime behaviour.
 import { Resolver } from 'node:dns/promises';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -162,10 +161,13 @@ async function main() {
   await import('node-datachannel/polyfill');
   // Load the network profile from `@dagsocial/types`' built profiles.
   // `NetworkProfile` carries the magic bytes and the protocol version
-  // schedule the client needs at construct.
-  const require = createRequire(import.meta.url);
-  const types = require('@dagsocial/types');
-  const profile = types.profileFor(args.network);
+  // schedule the client needs at construct. `@dagsocial/types` is
+  // ESM-only (its `package.json` exports `"."` under `import` alone),
+  // so `require('@dagsocial/types')` fails with
+  // `ERR_PACKAGE_PATH_NOT_EXPORTED`; load it the way the other two
+  // lazy imports here do.
+  const { profileFor } = await import('@dagsocial/types');
+  const profile = profileFor(args.network);
   // Load the built mesh bundle. tsup writes CJS-interop for ESM, so
   // the import reads `startMeshClient` directly.
   const { startMeshClient } = await import('@dagsocial/web/mesh');
