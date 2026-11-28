@@ -38,12 +38,12 @@ function bytesEq(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
-// The released FIPS daemon v0.5.3's answers, measured 2026-11-28: the
-// x-only key and its mesh address (the daemon's .fips answer); the
-// sender's 33-byte compressed key and its mesh address (the daemon's TUN
-// address); the port 256 datagram payload the fips-ts node received for
-// one echo request from that sender, and the IPv6 packet it decompresses
-// to under senderMesh → ownMesh.
+// The released FIPS daemon v0.5.3's answers: the x-only key and its mesh
+// address (the daemon's .fips answer); the sender's 33-byte compressed
+// key and its mesh address (the daemon's TUN address); the port 256
+// datagram payload the fips-ts node received for one echo request from
+// that sender, and the IPv6 packet it decompresses to under
+// senderMesh → ownMesh.
 const OWN_XONLY = fromHex('de9c6f0773a89ebbbe38f9ebf419c339905543a33817485ba01492938c844663');
 const OWN_MESH = fromHex('fda6c58a1fae6c4f0cd4726112085878');
 const OWN_MESH_TEXT = 'fda6:c58a:1fae:6c4f:cd4:7261:1208:5878';

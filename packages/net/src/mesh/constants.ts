@@ -169,8 +169,8 @@ export const FIPS_IPV6_MTU: 1280 = 1280;
 /**
  * MESH_INTERFACE → FIPS → "The node's packets fit the narrowest default path"
  * — the largest IPv6 packet the node sends whole on its default UDP link;
- * a larger one leaves as fragments of at most this size, measured against
- * the original FIPS daemon v0.5.3 on 2026-11-28.
+ * a larger one leaves as fragments of at most this size, the ceiling the
+ * original FIPS daemon v0.5.3 carries on its default UDP link.
  */
 export const FIPS_IPV6_PATH_MTU: 1203 = 1203;
 

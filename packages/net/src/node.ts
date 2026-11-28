@@ -798,8 +798,8 @@ export class NetNode {
     | ((wss: WssConfig, stateDir: string) => CertificateSource)
     | null;
   /**
-   * `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
-   * the mesh"` — the factory the mesh branch of `start()` builds its
+   * NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+   * the mesh" — the factory the mesh branch of `start()` builds its
    * IPv6 host from. The default builds a real `FipsIpv6Host`; a test
    * hands in a fake to verify the wiring without root (`ip` and
    * `socat`).
@@ -909,8 +909,8 @@ export class NetNode {
     // the mesh state directory after `assertStateDirIntegrity` runs so
     // a bad state directory still refuses first.
     let fipsStack: FipsStack | null = null;
-    // `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
-    // the mesh"` — the host whose `start()` answered `true`, held so
+    // NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+    // the mesh" — the host whose `start()` answered `true`, held so
     // the public role's listen list and announce filter can read its
     // mesh address. `null` with the setting off or a host whose start
     // answered `false`.
@@ -950,12 +950,12 @@ export class NetNode {
             inboundMax: fipsPublic.listen === null ? 0 : FIPS_PUBLIC_INBOUND_MAX,
           })
         : undefined;
-      // `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host
-      // on the mesh"` — the host is built from the FIPS identity's
+      // NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host
+      // on the mesh" — the host is built from the FIPS identity's
       // x-only key and started before `createFipsStack` and
       // `createLibp2p`; `start()` answering `false` leaves the node
       // as it is with the setting off
-      // (`MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"`).
+      // (MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node").
       // The host holds Node's `dgram` and `child_process`, which
       // `src/browser.ts` cannot carry — it is built here.
       if (mesh.fipsIpv6 === true) {
@@ -1029,8 +1029,8 @@ export class NetNode {
     const connectionMonitor = { enabled: false };
 
     let libp2p: Libp2p;
-    // `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
-    // the mesh"` — a throw from `createLibp2p` (an unbindable listen,
+    // NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+    // the mesh" — a throw from `createLibp2p` (an unbindable listen,
     // among others) must not leave the IPv6 host running. The FIPS
     // stack's `stop()` stops it once the stack exists; before that, the
     // host's own `stop()`. `mesh.wss`, `meshDatastore` and the rest

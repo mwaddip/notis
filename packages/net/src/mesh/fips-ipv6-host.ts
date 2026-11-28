@@ -422,10 +422,11 @@ export class FipsIpv6Host {
 
   private scheduleNextRetry(): void {
     if (this.stopped) return;
-    // A failed respawn (port reservation refused, `socat` ENOENT or any
-    // other error before `spawn`) counts toward `exitsInARow` the same
-    // way an exit does, so a persistent cause reaches `RETRY_CAP_MS`
-    // instead of hammering at `RETRY_BASE_MS`'s draw.
+    // MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"
+    // — a failed respawn (port reservation refused, `socat` ENOENT or
+    // any other error before `spawn`) counts toward `exitsInARow` the
+    // same way an exit does; a persistent cause rides the same retry
+    // schedule and reaches `RETRY_CAP_MS` as the exit path does.
     this.exitsInARow += 1;
     const wait = retryIntervalMs(this.exitsInARow, RETRY_BASE_MS, RETRY_CAP_MS, this.random);
     this.restartTimer = setTimeout(() => {

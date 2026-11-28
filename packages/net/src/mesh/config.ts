@@ -120,8 +120,8 @@ export interface MeshConfig {
     readonly listen: { host: string; port: number } | null;
   };
   /**
-   * `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
-   * the mesh"` — `true` with the setting on. `start` builds a
+   * NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+   * the mesh" — `true` with the setting on. `start` builds a
    * `FipsIpv6Host` from the FIPS identity's x-only key, awaits its
    * `start()`, and on `true` lists `/ip6/<mesh address>/udp/<FIPS_IPV6_WEBRTC_PORT>/webrtc-direct`
    * among its listen addresses; a host that does not start leaves the

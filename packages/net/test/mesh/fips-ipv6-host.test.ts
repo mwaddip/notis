@@ -325,7 +325,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
   it(
-    'a device an earlier run left is replaced — tuntap add rejects File exists once, then ip link del and the four again, and resolves true',
+    'a device left on the box is replaced — tuntap add rejects File exists once, then ip link del and the four again, and resolves true',
     async () => {
       const fakeRun = makeFakeRun();
       const fakeSpawn = makeFakeSpawn();
@@ -1080,7 +1080,7 @@ describe('MESH_INTERFACE → FIPS: stop', () => {
       expect(child.killed).toBe(true);
       const linkDels = fakeRun.calls.filter((c) => c.args[0] === 'link' && c.args[1] === 'del');
       expect(linkDels.length).toBeGreaterThanOrEqual(1);
-      // Node listener removed — a datagram no longer feeds the host.
+      // With the node listener removed, a datagram does not feed the host.
       node.emitDatagram({
         src: SENDER_KEY_HEX,
         dst: toHex(OWN_XONLY),

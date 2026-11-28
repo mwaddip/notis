@@ -373,17 +373,17 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     // `/p2p/<peerId>` suffix to each listed address — the entry is
     // present as `<announce[0]>/p2p/<peerId>`).
     expect(announced.some((a) => a.startsWith(announce[0] + '/p2p/'))).toBe(true);
-    // The FIPS address is announced as today.
+    // The FIPS address is announced.
     expect(announced).toContain(fipsAddr);
     // No mesh address.
     expect(announced.some((a) => a.includes('/ip6/::1/'))).toBe(false);
   }, 30_000);
 });
 
-// `MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
-// mesh address and announces it nowhere"` — the announce filter the
+// MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
+// mesh address and announces it nowhere" — the announce filter the
 // public role adds, exercised against an address shape that holds zero
-// groups (where RFC 5952 formatters can part). The filter is unit-tested
+// groups (where RFC 5952 formatters can part). The filter is checked
 // through its exported builder, not through a live libp2p: binding a
 // fake mesh address on the TUN device needs root, which the gate does
 // not have.
@@ -414,9 +414,9 @@ describe('meshAnnounceFilter', () => {
   });
 });
 
-// `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on the
-// mesh"` and `MESH_INTERFACE → FIPS → "A failed IPv6 host never stops
-// the node"` — a `createLibp2p` throw after the host started must stop
+// NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on the
+// mesh" and MESH_INTERFACE → FIPS → "A failed IPv6 host never stops
+// the node" — a `createLibp2p` throw after the host started must stop
 // the host before the throw leaves `NetNode.start`.
 describe('MESH_INTERFACE → FIPS: a start that throws stops the IPv6 host', () => {
   const dirs: string[] = [];

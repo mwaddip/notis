@@ -39,7 +39,7 @@ export type { FipsStack, CreateFipsStackOptions, FipsIpv6HostLike } from './mesh
 // MESH_INTERFACE → FIPS → "A node peers with the public FIPS mesh when its operator turns it on".
 export { UdpFipsTransport } from './mesh/fips-udp.js';
 export type { UdpFipsTransportOptions } from './mesh/fips-udp.js';
-// `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on the mesh"`
+// NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on the mesh"
 // — the IPv6 host and the mesh-address helpers; the Node-only module
 // holds `dgram` and `child_process`, so `src/browser.ts` carries none
 // of them.
