@@ -1269,7 +1269,7 @@ describe('stage up --dry-run', () => {
   it('the gateway daemon\'s control-socket and fips0 waits come between the daemon spawn and fips-gateway\'s', () => {
     runDryOnce();
     const daemonSpawnIdx = out.search(/\[spawn:fips:gateway-daemon\]/);
-    const fipsctlWaitIdx = out.search(/\[wait\] fips:gateway-daemon answers fipsctl/);
+    const fipsctlWaitIdx = out.search(/\[wait\] fips:gateway-daemon answers (?:sudo ip netns exec notismesh-gateway )?fipsctl/);
     const fips0WaitIdx = out.search(/\[wait\] gateway namespace holds the TUN device fips0/);
     const gatewaySpawnIdx = out.search(/\[spawn:fips:gateway\] /);
     expect(daemonSpawnIdx, 'daemon spawn is recorded').toBeGreaterThan(-1);
@@ -1280,6 +1280,28 @@ describe('stage up --dry-run', () => {
     expect(fips0WaitIdx, 'fips0 wait comes after the daemon spawn').toBeGreaterThan(daemonSpawnIdx);
     expect(gatewaySpawnIdx, 'fips-gateway spawn comes after the fipsctl wait').toBeGreaterThan(fipsctlWaitIdx);
     expect(gatewaySpawnIdx, 'fips-gateway spawn comes after the fips0 wait').toBeGreaterThan(fips0WaitIdx);
+  }, 30_000);
+
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — the gateway
+  // daemon runs as root (TUN), so its control socket is root-owned;
+  // `fipsctl -s <sock>` run as the invoking user is refused with
+  // `Permission denied (os error 13)`. The recorded readiness wait
+  // reads `sudo ip netns exec <ns> fipsctl -s …` (root in the
+  // namespace, no `sudo -u`); the stranger's wait stays as the user.
+  it('the gateway daemon\'s fipsctl readiness runs as root in the gateway\'s namespace', () => {
+    runDryOnce();
+    const gatewayWait = out.split('\n').find((l) => /\[wait\] fips:gateway-daemon answers/.test(l));
+    expect(gatewayWait, 'the gateway daemon\'s readiness wait is recorded').toBeDefined();
+    expect(gatewayWait, gatewayWait ?? '<no wait>').toMatch(/sudo ip netns exec notismesh-gateway fipsctl /);
+    expect(gatewayWait, 'no sudo -u on the gateway\'s fipsctl').not.toMatch(/sudo -u /);
+    const strangerWait = out.split('\n').find((l) => /\[wait\] fips:stranger answers/.test(l));
+    expect(strangerWait, 'the stranger\'s readiness wait is recorded').toBeDefined();
+    // The stranger's daemon runs as the invoking user, so its wait
+    // stays as `execIn` (no `sudo ip netns exec` prefix in the
+    // recorded text, since `recordWait` only names the shape of the
+    // check, not the wrapper — this guards that it has not been
+    // changed to the root form by mistake).
+    expect(strangerWait, strangerWait ?? '<no wait>').not.toMatch(/sudo ip netns exec /);
   }, 30_000);
 });
 

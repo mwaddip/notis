@@ -1062,13 +1062,19 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   // without it ("fips0 interface not found — is the FIPS daemon
   // running?"). The stage does the same check here, so the ordering
   // is daemon → (fipsctl answers, `fips0` exists) → `fips-gateway`.
-  recordWait(`fips:gateway-daemon answers fipsctl -s ${gatewayDaemonSock} show status`);
+  // `fipsctl -s <gateway daemon socket>` runs as root in the gateway's
+  // namespace. The gateway daemon runs as root (TUN), so its control
+  // socket is root-owned and refuses a user-run fipsctl with
+  // `Permission denied (os error 13), Hint: add your user to the 'fips'
+  // group`. The stranger's daemon runs as the invoking user and its
+  // `fipsctl` calls stay through `execIn` (`sudo -u <user>`).
+  recordWait(`fips:gateway-daemon answers sudo ip netns exec ${gatewayNs} fipsctl -s ${gatewayDaemonSock} show status`);
   recordWait(`gateway namespace holds the TUN device fips0 (ip -n ${gatewayNs} link show fips0)`);
   if (!dryRun) {
     await waitWithTail(
       'fips:gateway-daemon control socket',
       () => {
-        execIn(gatewayNs, [fipsctlBin, '-s', gatewayDaemonSock, 'show', 'status'], { timeoutMs: 8_000 });
+        execFileSync('sudo', ['ip', 'netns', 'exec', gatewayNs, fipsctlBin, '-s', gatewayDaemonSock, 'show', 'status'], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 8_000 });
         return true;
       },
       logPathFor('fips:gateway-daemon'),
