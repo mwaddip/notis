@@ -1665,9 +1665,6 @@ describe('config', () => {
     });
 
     // `on` with either mesh role sets `fipsIpv6`.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected undefined to be true // Object.is equality
     for (const role of ['public', 'private'] as const) {
       it(`FIPS_IPV6=on with MESH_ROLE=${role} sets fipsIpv6`, async () => {
         process.env['MESH_ROLE'] = role;
@@ -1681,9 +1678,6 @@ describe('config', () => {
     }
 
     // Anything but `on` or `off` is refused.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected undefined to be true // Object.is equality
     it('FIPS_IPV6=yes is refused with its message', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_IPV6'] = 'yes';
@@ -1693,9 +1687,6 @@ describe('config', () => {
     });
 
     // `on` without MESH_ROLE is refused naming both settings.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_IPV6=on without MESH_ROLE is refused with its message', async () => {
       process.env['FIPS_IPV6'] = 'on';
       await expect(import('../src/config.js')).rejects.toThrow(
@@ -1704,9 +1695,6 @@ describe('config', () => {
     });
 
     // `on` on any platform but Linux is refused.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_IPV6=on on win32 is refused with its message', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_IPV6'] = 'on';
@@ -1722,9 +1710,6 @@ describe('config', () => {
     });
 
     // The setting stands apart from FIPS_PUBLIC.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_IPV6=on is accepted with FIPS_PUBLIC off and sets both with FIPS_PUBLIC on', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_IPV6'] = 'on';
