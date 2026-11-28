@@ -168,9 +168,16 @@ function makeFakeNode(): FakeNode {
 }
 
 function parsePorts(args: readonly string[]): { nodePort: number; socatPort: number } {
-  const udpArg = args[1]!;
-  const m = udpArg.match(/UDP4:127\.0\.0\.1:(\d+),bind=127\.0\.0\.1:(\d+),ai-addrconfig=0/);
-  if (!m) throw new Error('malformed UDP4 argument: ' + udpArg);
+  // The UDP4 argument sits past the `setpriv --pdeathsig TERM --
+  // socat TUN,...` prefix (`MESH_INTERFACE → FIPS → "A TUN device
+  // \`socat\` holds carries the packets"` — "socat ends with the
+  // node"), so the scan is over every argument rather than keyed
+  // on a fixed index.
+  const udpArg = args.find((a) =>
+    /^UDP4:127\.0\.0\.1:\d+,bind=127\.0\.0\.1:\d+,ai-addrconfig=0$/.test(a),
+  );
+  if (udpArg === undefined) throw new Error('no UDP4 argument: ' + args.join(' '));
+  const m = /^UDP4:127\.0\.0\.1:(\d+),bind=127\.0\.0\.1:(\d+),ai-addrconfig=0$/.exec(udpArg)!;
   return { nodePort: parseInt(m[1]!, 10), socatPort: parseInt(m[2]!, 10) };
 }
 
@@ -297,12 +304,17 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
         cmd: 'ip',
         args: ['-6', 'route', 'add', 'fd00::/8', 'dev', TEST_DEVICE],
       });
-      // socat was spawned with the two exact arguments.
+      // socat was spawned behind `setpriv --pdeathsig TERM --` with the
+      // two exact arguments.
       expect(fakeSpawn.calls.length).toBe(1);
       const call = fakeSpawn.calls[0]!;
-      expect(call.cmd).toBe('socat');
-      expect(call.args[0]).toBe(`TUN,tun-name=${TEST_DEVICE},tun-type=tun,iff-no-pi,iff-up`);
-      expect(call.args[1]).toBe(
+      expect(call.cmd).toBe('setpriv');
+      expect(call.args[0]).toBe('--pdeathsig');
+      expect(call.args[1]).toBe('TERM');
+      expect(call.args[2]).toBe('--');
+      expect(call.args[3]).toBe('socat');
+      expect(call.args[4]).toBe(`TUN,tun-name=${TEST_DEVICE},tun-type=tun,iff-no-pi,iff-up`);
+      expect(call.args[5]).toBe(
         `UDP4:127.0.0.1:${ports.nodePort},bind=127.0.0.1:${ports.socatPort},ai-addrconfig=0`,
       );
       expect(toHex(own).length).toBe(32);
@@ -410,7 +422,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
   // — "socat ends with the node".
-  it.fails(
+  it(
     'spawn is called with setpriv --pdeathsig TERM -- socat and the two socat arguments after it',
     async () => {
       const fakeRun = makeFakeRun();

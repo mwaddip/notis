@@ -314,9 +314,25 @@ export class FipsIpv6Host {
     return new Promise<boolean>((resolve) => {
       let child: ChildProcessWithoutNullStreams;
       try {
+        // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+        // — "socat ends with the node": `setpriv --pdeathsig TERM` from
+        // util-linux makes the kernel signal the child when the node
+        // parent exits, so a socat the node outlived never holds the
+        // device or a socket the node passed it (libjuice opens its
+        // sockets without close-on-exec, so a socat started after
+        // libp2p inherits them). `NODE_INTERFACE → The packaged node`
+        // names setpriv beside socat and ip; a tarball install on a
+        // distribution without util-linux falls through to the ENOENT
+        // path (`MESH_INTERFACE → FIPS → "A failed IPv6 host never
+        // stops the node"`) — the Node error's `spawn setpriv ENOENT`
+        // names setpriv in the log line.
         child = this.spawnFn(
-          'socat',
+          'setpriv',
           [
+            '--pdeathsig',
+            'TERM',
+            '--',
+            'socat',
             `TUN,tun-name=${this.device},tun-type=tun,iff-no-pi,iff-up`,
             `UDP4:127.0.0.1:${nodePort},bind=127.0.0.1:${socatPort},ai-addrconfig=0`,
           ],
