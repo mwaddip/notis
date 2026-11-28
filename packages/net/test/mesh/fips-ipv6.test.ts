@@ -246,6 +246,35 @@ describe('MESH_INTERFACE → FIPS: the filter', () => {
     }
   });
 
+  it('drops a first fragment whose inner next header is itself Fragment, offset 0 or past', () => {
+    // A first fragment carrying a nested Fragment header — RFC 8200 §4.1
+    // allows one Fragment header; the inner header must be UDP or ICMPv6.
+    // Nested at offset 0:
+    const nestedZero = buildIpv6({
+      nextHeader: 44,
+      src: SENDER_MESH,
+      dst: OWN_MESH,
+      upper: concatBytes(
+        fragmentHeader({ nextHeader: 44, offset: 0, more: true, identification: 0xaaaa0000 }),
+        fragmentHeader({ nextHeader: 17, offset: 0, more: true, identification: 0xbbbb0000 }),
+        udpUpper(FIPS_IPV6_WEBRTC_PORT, 1152 - 16),
+      ),
+    });
+    expect(admitFromMesh(nestedZero, OWN_MESH)).toBe(false);
+    // Nested with a non-zero offset:
+    const nestedPast = buildIpv6({
+      nextHeader: 44,
+      src: SENDER_MESH,
+      dst: OWN_MESH,
+      upper: concatBytes(
+        fragmentHeader({ nextHeader: 44, offset: 0, more: true, identification: 0xaaaa1111 }),
+        fragmentHeader({ nextHeader: 17, offset: 144, more: false, identification: 0xbbbb1111 }),
+        new Uint8Array(80),
+      ),
+    });
+    expect(admitFromMesh(nestedPast, OWN_MESH)).toBe(false);
+  });
+
   it('admits a first fragment of UDP to FIPS_IPV6_WEBRTC_PORT and drops a first fragment of TCP or one too short to hold its UDP header; a later fragment for this node passes and one for another address is dropped', () => {
     // First fragment carrying UDP header to FIPS_IPV6_WEBRTC_PORT — admit.
     const firstUdp = buildIpv6({

@@ -12,15 +12,13 @@
 // Pure functions over `Uint8Array`; imports no Node built-in and reads no
 // Node global.
 
-import { sha256 } from '@noble/hashes/sha2.js';
+import { deriveNodeAddr } from '@fips/core';
 import { FIPS_IPV6_MTU, FIPS_IPV6_WEBRTC_PORT } from './constants.js';
 
 const IPV6_HEADER_BYTES = 40;
 const FRAGMENT_HEADER_BYTES = 8;
 const DEST_UNREACH_HEADER_BYTES = 8; // type, code, checksum, 4-byte unused
 const MESH_ADDRESS_BYTES = 16;
-const X_ONLY_PUBKEY_LENGTH = 32;
-const COMPRESSED_PUBKEY_LENGTH = 33;
 
 const IPV6_VERSION = 6;
 const NH_HOP_BY_HOP = 0;
@@ -31,38 +29,23 @@ const NH_ICMPV6 = 58;
 const NH_DEST_OPTS = 60;
 
 const ICMPV6_DEST_UNREACHABLE_TYPE = 1;
-const ICMPV6_PORT_UNREACHABLE_CODE = 3;
+const ICMPV6_ADDRESS_UNREACHABLE_CODE = 3;
 const ICMPV6_HOP_LIMIT = 64;
 
 /**
  * MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its
  * operator turns it on" — a key's mesh address is `fd` followed by the
- * first 15 bytes of its FIPS node address (SHA-256 of the x-only key,
- * cut to 16 bytes — fips-ts's `deriveNodeAddr`). Takes a 32-byte x-only
- * key or a 33-byte compressed key whose parity byte is `0x02` or `0x03`,
- * as `deriveNodeAddr` does; any other length or parity byte throws.
+ * first 15 bytes of its FIPS node address. The FIPS node address is
+ * fips-ts's `deriveNodeAddr`, the one derivation the stack already uses;
+ * `deriveNodeAddr` takes a 32-byte x-only key or a 33-byte compressed
+ * key whose parity byte is `0x02` or `0x03`, and throws on anything
+ * else.
  */
 export function meshAddressOf(publicKey: Uint8Array): Uint8Array {
-  let xOnly: Uint8Array;
-  if (publicKey.length === X_ONLY_PUBKEY_LENGTH) {
-    xOnly = publicKey;
-  } else if (publicKey.length === COMPRESSED_PUBKEY_LENGTH) {
-    const prefix = publicKey[0]!;
-    if (prefix !== 0x02 && prefix !== 0x03) {
-      throw new Error(
-        `meshAddressOf: compressed public key prefix 0x${prefix.toString(16).padStart(2, '0')}, must be 0x02 or 0x03`,
-      );
-    }
-    xOnly = publicKey.subarray(1);
-  } else {
-    throw new Error(
-      `meshAddressOf: expected ${X_ONLY_PUBKEY_LENGTH} x-only or ${COMPRESSED_PUBKEY_LENGTH} compressed bytes, got ${publicKey.length}`,
-    );
-  }
-  const digest = sha256(xOnly);
+  const nodeAddr = deriveNodeAddr(publicKey);
   const address = new Uint8Array(MESH_ADDRESS_BYTES);
   address[0] = 0xfd;
-  address.set(digest.subarray(0, MESH_ADDRESS_BYTES - 1), 1);
+  address.set(nodeAddr.subarray(0, MESH_ADDRESS_BYTES - 1), 1);
   return address;
 }
 
@@ -205,12 +188,22 @@ function admitByNextHeader(packet: Uint8Array, upperStart: number, nh: number): 
     const offWord = (packet[upperStart + 2]! << 8) | packet[upperStart + 3]!;
     const offset = (offWord >> 3) & 0x1fff;
     if (offset === 0) {
-      return admitByNextHeader(packet, upperStart + FRAGMENT_HEADER_BYTES, origNh);
+      // RFC 8200 §4.1: Fragment appears at most once. A first fragment's
+      // inner header must be UDP or ICMPv6, judged as above; a nested
+      // Fragment header is not an admissible inner header.
+      return admitInnerAfterFragment(packet, upperStart + FRAGMENT_HEADER_BYTES, origNh);
     }
     return true;
   }
   // NH_TCP, NH_HOP_BY_HOP, NH_ROUTING, NH_DEST_OPTS, No Next Header (59)
   // and anything else fall through.
+  return false;
+}
+
+function admitInnerAfterFragment(packet: Uint8Array, upperStart: number, nh: number): boolean {
+  if (nh === NH_UDP || nh === NH_ICMPV6) {
+    return admitByNextHeader(packet, upperStart, nh);
+  }
   return false;
 }
 
@@ -245,7 +238,7 @@ export function destinationUnreachable(packet: Uint8Array, own: Uint8Array): Uin
   reply.set(own, 8);
   reply.set(packet.subarray(8, 24), 24);
   reply[40] = ICMPV6_DEST_UNREACHABLE_TYPE;
-  reply[41] = ICMPV6_PORT_UNREACHABLE_CODE;
+  reply[41] = ICMPV6_ADDRESS_UNREACHABLE_CODE;
   // reply[42..43] stay zero while the checksum is computed.
   // reply[44..47] stay zero: the unused field.
   reply.set(packet.subarray(0, invokingLen), 48);
