@@ -7,7 +7,6 @@ import { ping } from '@libp2p/ping';
 import { gossipsub } from '@libp2p/gossipsub';
 import { privateKeyFromRaw } from '@libp2p/crypto/keys';
 import { multiaddr } from '@multiformats/multiaddr';
-import type { Multiaddr } from '@multiformats/multiaddr';
 
 import type { Libp2p } from '@libp2p/interface';
 import type { OrderingBlock, UtxoTransaction, BlockHeader } from '@dagsocial/types';
@@ -116,6 +115,7 @@ import {
   meshPrivateWebRTCTransport,
   meshWebRTCDirectTransport,
   privateAnnounceFilter,
+  meshAnnounceFilter,
   effectiveAnnounce,
 } from './mesh/libp2p-options.js';
 import { startRelayRetry, type RelayRetry } from './mesh/relay-retry.js';
@@ -1029,6 +1029,13 @@ export class NetNode {
     const connectionMonitor = { enabled: false };
 
     let libp2p: Libp2p;
+    // `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+    // the mesh"` — a throw from `createLibp2p` (an unbindable listen,
+    // among others) must not leave the IPv6 host running. The FIPS
+    // stack's `stop()` stops it once the stack exists; before that, the
+    // host's own `stop()`. `mesh.wss`, `meshDatastore` and the rest
+    // are left to the existing failure handling.
+    try {
     if (mesh !== undefined && meshDatastore !== null) {
       // NET_INTERFACE → The mesh — the public role adds WebRTC-direct
       // beside TCP, the keychain, the Notis DHT, AutoNAT v2, the
@@ -1101,15 +1108,8 @@ export class NetNode {
         // depth over `AddressManager.getAddresses()`: a transport or
         // observed address whose `ip6` component is the mesh address
         // never reaches the announced set.
-        const meshAddrForFilter = fipsIpv6MeshAddress;
-        const publicAnnounceFilter = meshAddrForFilter !== null
-          ? ((mas: Multiaddr[]): Multiaddr[] =>
-              mas.filter((ma) => {
-                for (const c of ma.getComponents()) {
-                  if (c.name === 'ip6' && c.value === meshAddrForFilter) return false;
-                }
-                return true;
-              }))
+        const publicAnnounceFilter = fipsIpv6MeshAddress !== null
+          ? meshAnnounceFilter(fipsIpv6MeshAddress)
           : undefined;
         // NET_INTERFACE → Node Lifecycle →
         // "Every connection libp2p opens reaches net's hooks": libp2p is
@@ -1215,6 +1215,15 @@ export class NetNode {
         connectionManager,
         connectionMonitor,
       });
+    }
+    } catch (err) {
+      if (fipsStack !== null) {
+        try { await fipsStack.stop(); } catch { /* already */ }
+        this.fipsStack = null;
+      } else if (fipsIpv6Host !== null) {
+        try { await fipsIpv6Host.stop(); } catch { /* already */ }
+      }
+      throw err;
     }
     this.libp2p = libp2p;
 

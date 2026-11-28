@@ -15,7 +15,7 @@ import { kadDHT } from '@libp2p/kad-dht';
 import { keychain } from '@libp2p/keychain';
 import { http as httpService, type HTTP } from '@libp2p/http';
 import type { Datastore } from 'interface-datastore';
-import type { Multiaddr } from '@multiformats/multiaddr';
+import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 
 import type { MeshConfig } from './config.js';
 import { meshEndpoint } from './endpoint.js';
@@ -61,6 +61,27 @@ export function meshListenAddrs(
  * FIPS address — carrying both components — is dropped. Decided by
  * components, not substrings.
  */
+/**
+ * `MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
+ * mesh address and announces it nowhere"` — the public role's announce
+ * filter when a `fipsIpv6` host runs: drops every multiaddr whose `ip6`
+ * component equals the mesh address. The mesh address is
+ * canonicalised through multiaddr's own formatter, so the comparison
+ * holds against the text libp2p 3.5's `AddressManager` reads at
+ * `getComponents()` — a shape with zero groups is where two IPv6
+ * formatters part.
+ */
+export function meshAnnounceFilter(meshAddress: string): (mas: Multiaddr[]) => Multiaddr[] {
+  const canonical = multiaddr(`/ip6/${meshAddress}`).getComponents()[0]?.value;
+  if (canonical === undefined) return (mas) => mas;
+  return (mas) => mas.filter((ma) => {
+    for (const c of ma.getComponents()) {
+      if (c.name === 'ip6' && c.value === canonical) return false;
+    }
+    return true;
+  });
+}
+
 export function privateAnnounceFilter(mas: Multiaddr[]): Multiaddr[] {
   return mas.filter((ma) => {
     const components = ma.getComponents();

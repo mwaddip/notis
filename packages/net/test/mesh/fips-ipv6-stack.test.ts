@@ -28,9 +28,12 @@ import {
   verifyPostBody,
 } from '@dagsocial/validation';
 
+import { multiaddr } from '@multiformats/multiaddr';
+
 import { NetNode } from '../../src/index.js';
 import type { NetValidators, MeshConfig } from '../../src/index.js';
 import { FIPS_IPV6_WEBRTC_PORT } from '../../src/mesh/constants.js';
+import { meshAnnounceFilter } from '../../src/mesh/libp2p-options.js';
 import { makeConfig } from '../helpers.js';
 
 const validators: NetValidators = {
@@ -374,5 +377,90 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(announced).toContain(fipsAddr);
     // No mesh address.
     expect(announced.some((a) => a.includes('/ip6/::1/'))).toBe(false);
+  }, 30_000);
+});
+
+// `MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
+// mesh address and announces it nowhere"` — the announce filter the
+// public role adds, exercised against an address shape that holds zero
+// groups (where RFC 5952 formatters can part). The filter is unit-tested
+// through its exported builder, not through a live libp2p: binding a
+// fake mesh address on the TUN device needs root, which the gate does
+// not have.
+describe('meshAnnounceFilter', () => {
+  it('drops a multiaddr whose ip6 component equals the mesh address, zero-group shape included', () => {
+    const mesh = 'fd00:0:0:1::5';
+    const filter = meshAnnounceFilter(mesh);
+    const meshAddr = multiaddr(`/ip6/${mesh}/udp/9733/webrtc-direct`);
+    const plainTcp = multiaddr('/ip4/203.0.113.4/tcp/4002');
+    const otherIp6 = multiaddr('/ip6/fd00:0:0:2::5/udp/9733/webrtc-direct');
+    const out = filter([meshAddr, plainTcp, otherIp6]).map((a) => a.toString());
+    expect(out).not.toContain(meshAddr.toString());
+    expect(out).toContain(plainTcp.toString());
+    expect(out).toContain(otherIp6.toString());
+  });
+
+  it('matches multiaddr\'s own text, not every RFC 5952 writer\'s', () => {
+    // A mesh address whose `fd00:0:0:1::5` written long-form is
+    // `fd00:0000:0000:0001:0000:0000:0000:0005` — two RFC 5952
+    // writers agree on the compressed form but differ on which run
+    // of zeros to collapse when two runs tie. multiaddr parses both
+    // texts and `getComponents()[0].value` answers its own; the
+    // filter canonicalises through that same path.
+    const filter = meshAnnounceFilter('fd00:0:0:1::5');
+    const longForm = multiaddr('/ip6/fd00:0000:0000:0001:0000:0000:0000:0005/udp/9733/webrtc-direct');
+    const out = filter([longForm]);
+    expect(out).toHaveLength(0);
+  });
+});
+
+// `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on the
+// mesh"` and `MESH_INTERFACE → FIPS → "A failed IPv6 host never stops
+// the node"` — a `createLibp2p` throw after the host started must stop
+// the host before the throw leaves `NetNode.start`.
+describe('MESH_INTERFACE → FIPS: a start that throws stops the IPv6 host', () => {
+  const dirs: string[] = [];
+  const upstreams: Array<{ close: () => Promise<void> }> = [];
+
+  afterEach(async () => {
+    for (const u of upstreams) { try { await u.close(); } catch { /* already */ } }
+    upstreams.length = 0;
+    for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }); } catch { /* already */ } }
+    dirs.length = 0;
+  });
+
+  it('a createLibp2p that cannot bind stops the host before the throw leaves start', async () => {
+    const up = await stubUpstream();
+    upstreams.push(up);
+    const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-starthrow-'));
+    dirs.push(dir);
+    const fake = buildFakeHost({ meshAddress: '::1', startAnswers: true });
+    // An IPv4 listen whose port is held by a TCP server in this process
+    // makes libp2p's TCP transport throw at `listen()`. The port is
+    // reserved on `127.0.0.1` with `listen(port, '127.0.0.1')`, so a
+    // second listen on the same address throws `EADDRINUSE`.
+    const held = createServer();
+    await new Promise<void>((r) => held.listen(0, '127.0.0.1', r));
+    const takenPort = (held.address() as AddressInfo).port;
+    try {
+      const node = makeNode({
+        nodeKey: generateKeyPair(),
+        listenAddrs: `/ip4/127.0.0.1/tcp/${takenPort}`,
+        mesh: publicMeshOn(dir, up.base, true),
+      }, () => fake);
+      let err: Error | null = null;
+      await node.start().catch((e) => { err = e as Error; });
+      expect(err).not.toBeNull();
+      // The fake's `start` ran; `stop` was called once — on the throw
+      // path. `attach` was never reached (the stack was built but
+      // never attached, since `createLibp2p` threw before that).
+      const kinds = fake.calls.map((c) => c.kind);
+      const startCount = kinds.filter((k) => k === 'start').length;
+      const stopCount = kinds.filter((k) => k === 'stop').length;
+      expect(startCount).toBe(1);
+      expect(stopCount).toBe(1);
+    } finally {
+      await new Promise<void>((r) => held.close(() => r()));
+    }
   }, 30_000);
 });
