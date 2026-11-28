@@ -1669,7 +1669,7 @@ describe('config', () => {
     // Last assertion at the base:
     //   AssertionError: expected undefined to be true // Object.is equality
     for (const role of ['public', 'private'] as const) {
-      it.fails(`FIPS_IPV6=on with MESH_ROLE=${role} sets fipsIpv6`, async () => {
+      it(`FIPS_IPV6=on with MESH_ROLE=${role} sets fipsIpv6`, async () => {
         process.env['MESH_ROLE'] = role;
         if (role === 'public') process.env['MESH_LISTEN'] = '/ip4/0.0.0.0/udp/0/webrtc-direct';
         process.env['FIPS_IPV6'] = 'on';
@@ -1684,7 +1684,7 @@ describe('config', () => {
     //
     // Last assertion at the base:
     //   AssertionError: expected undefined to be true // Object.is equality
-    it.fails('FIPS_IPV6=yes is refused with its message', async () => {
+    it('FIPS_IPV6=yes is refused with its message', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_IPV6'] = 'yes';
       await expect(import('../src/config.js')).rejects.toThrow(
@@ -1696,7 +1696,7 @@ describe('config', () => {
     //
     // Last assertion at the base:
     //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
-    it.fails('FIPS_IPV6=on without MESH_ROLE is refused with its message', async () => {
+    it('FIPS_IPV6=on without MESH_ROLE is refused with its message', async () => {
       process.env['FIPS_IPV6'] = 'on';
       await expect(import('../src/config.js')).rejects.toThrow(
         'Invalid FIPS_IPV6 "on" — MESH_ROLE must be set to "public" or "private"',
@@ -1707,7 +1707,7 @@ describe('config', () => {
     //
     // Last assertion at the base:
     //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
-    it.fails('FIPS_IPV6=on on win32 is refused with its message', async () => {
+    it('FIPS_IPV6=on on win32 is refused with its message', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_IPV6'] = 'on';
       const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -1725,7 +1725,7 @@ describe('config', () => {
     //
     // Last assertion at the base:
     //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
-    it.fails('FIPS_IPV6=on is accepted with FIPS_PUBLIC off and sets both with FIPS_PUBLIC on', async () => {
+    it('FIPS_IPV6=on is accepted with FIPS_PUBLIC off and sets both with FIPS_PUBLIC on', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_IPV6'] = 'on';
       {
