@@ -169,8 +169,8 @@ function makeFakeNode(): FakeNode {
 
 function parsePorts(args: readonly string[]): { nodePort: number; socatPort: number } {
   // The UDP4 argument sits past the `setpriv --pdeathsig TERM --
-  // socat TUN,...` prefix (`MESH_INTERFACE → FIPS → "A TUN device
-  // \`socat\` holds carries the packets"` — "socat ends with the
+  // socat TUN,...` prefix (MESH_INTERFACE → FIPS → "A TUN device
+  // `socat` holds carries the packets" — "socat ends with the
   // node"), so the scan is over every argument rather than keyed
   // on a fixed index.
   const udpArg = args.find((a) =>
