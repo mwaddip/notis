@@ -407,6 +407,45 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
       await host.stop();
     },
   );
+
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  // — "socat ends with the node".
+  it.fails(
+    'spawn is called with setpriv --pdeathsig TERM -- socat and the two socat arguments after it',
+    async () => {
+      const fakeRun = makeFakeRun();
+      const fakeSpawn = makeFakeSpawn();
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device: TEST_DEVICE,
+        run: fakeRun.run,
+        spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
+        log: () => {},
+        random: () => 0,
+      });
+      const startP = host.start();
+      await vi.waitFor(() => expect(fakeSpawn.calls.length).toBeGreaterThan(0), { timeout: 2000 });
+      const call = fakeSpawn.calls[fakeSpawn.calls.length - 1]!;
+      SPAWNED_CHILDREN.push(call.child);
+      call.child.emit('spawn');
+      const started = await startP;
+      expect(started).toBe(true);
+      expect(fakeSpawn.calls.length).toBe(1);
+      expect(call.cmd).toBe('setpriv');
+      expect(call.args[0]).toBe('--pdeathsig');
+      expect(call.args[1]).toBe('TERM');
+      expect(call.args[2]).toBe('--');
+      expect(call.args[3]).toBe('socat');
+      expect(call.args[4]).toBe(
+        `TUN,tun-name=${TEST_DEVICE},tun-type=tun,iff-no-pi,iff-up`,
+      );
+      expect(call.args[5]!).toMatch(
+        /^UDP4:127\.0\.0\.1:\d+,bind=127\.0\.0\.1:\d+,ai-addrconfig=0$/,
+      );
+      expect(call.args.length).toBe(6);
+      await host.stop();
+    },
+  );
 });
 
 describe('MESH_INTERFACE → FIPS: packets admitted from the mesh', () => {
