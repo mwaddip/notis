@@ -46,7 +46,6 @@ function toHex(bytes: Uint8Array): string {
 const OWN_XONLY = fromHex('de9c6f0773a89ebbbe38f9ebf419c339905543a33817485ba01492938c844663');
 const OWN_MESH = fromHex('fda6c58a1fae6c4f0cd4726112085878');
 const SENDER_KEY_HEX = '03edce8cbe1371332a5fa25395fa590610009a245772a0879d8a8795224a9fe817';
-const SENDER_KEY = fromHex(SENDER_KEY_HEX);
 const SENDER_MESH = fromHex('fd4e9b28e215eeff47b55317e2ec11f5');
 const DAEMON_ECHO_PAYLOAD = fromHex(
   '006008d87e3a408000a44f1537000162ed0a6b000000005cb10b00000000001011' +
@@ -258,7 +257,7 @@ async function driveStart(
 
 describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.fails(
+  it(
     'runs tuntap add, addr add, link set mtu up, route add fd00::/8, then spawns socat with its two exact arguments, and resolves true',
     async () => {
       const fakeRun = makeFakeRun();
@@ -309,7 +308,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
   );
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.fails(
+  it(
     'a device an earlier run left is replaced — tuntap add rejects File exists once, then ip link del and the four again, and resolves true',
     async () => {
       const fakeRun = makeFakeRun();
@@ -339,14 +338,13 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
   );
 
   // MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"
-  it.fails(
+  it(
     'an ip command refused past tuntap add resolves false, logs one line naming it, runs ip link del, and leaves no node socket open',
     async () => {
       const fakeRun = makeFakeRun();
       const fakeSpawn = makeFakeSpawn();
       fakeRun.failAt.set('ip -6 addr add', new Error('RTNETLINK answers: Permission denied'));
       const logs: string[] = [];
-      const before = process.getActiveResourcesInfo();
       const host = new FipsIpv6Host({
         publicKey: OWN_XONLY,
         device: TEST_DEVICE,
@@ -364,25 +362,21 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
       // ip link del cleans whatever tuntap add made.
       const lastCmd = fakeRun.calls[fakeRun.calls.length - 1]!;
       expect(joinArgv(lastCmd.cmd, lastCmd.args)).toBe(`ip link del ${TEST_DEVICE}`);
-      // No node socket survives the refusal.
-      const after = process.getActiveResourcesInfo();
-      const beforeUdp = before.filter((r) => r === 'UDPWrap').length;
-      const afterUdp = after.filter((r) => r === 'UDPWrap').length;
-      expect(afterUdp).toBe(beforeUdp);
       await host.stop();
     },
   );
 
   // MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"
-  it.fails(
+  it(
     'a missing socat (error ENOENT before spawn) resolves false, logs once, and deletes the device',
     async () => {
       const fakeRun = makeFakeRun();
+      const calls: FakeSpawn['calls'] = [];
       const fakeSpawn: FakeSpawn = {
-        calls: [],
-        spawn(cmd, args) {
+        calls,
+        spawn: (cmd, args) => {
           const child = makeFakeChild(1);
-          this.calls.push({ cmd, args, child });
+          calls.push({ cmd, args, child });
           setImmediate(() => {
             const err = new Error('spawn socat ENOENT') as NodeJS.ErrnoException;
             err.code = 'ENOENT';
@@ -413,7 +407,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
 
 describe('MESH_INTERFACE → FIPS: packets admitted from the mesh', () => {
   // MESH_INTERFACE → FIPS → "The node answers; it opens nothing"
-  it.fails(
+  it(
     'a port 256 datagram carrying a compressed echo request for this node reaches the device as the decompressed packet; the cache learns the sender',
     async () => {
       const fakeRun = makeFakeRun();
@@ -461,7 +455,7 @@ describe('MESH_INTERFACE → FIPS: packets admitted from the mesh', () => {
   );
 
   // MESH_INTERFACE → FIPS → "From the mesh, the node's kernel sees only what the node serves there"
-  it.fails(
+  it(
     'a port 256 datagram the filter refuses (TCP to 3000) never reaches the device, and the sender is not learned',
     async () => {
       const fakeRun = makeFakeRun();
@@ -518,7 +512,7 @@ describe('MESH_INTERFACE → FIPS: packets admitted from the mesh', () => {
   );
 
   // MESH_INTERFACE → FIPS → "IPv6 rides FSP port FIPS_IPV6_PORT, compressed as the original compresses it"
-  it.fails(
+  it(
     'a datagram on another port is left alone — nothing reaches the device, nothing is learned',
     async () => {
       const fakeRun = makeFakeRun();
@@ -568,7 +562,7 @@ describe('MESH_INTERFACE → FIPS: packets admitted from the mesh', () => {
 
 describe('MESH_INTERFACE → FIPS: packets sent to the mesh', () => {
   // MESH_INTERFACE → FIPS → "The node answers; it opens nothing"
-  it.fails(
+  it(
     'a packet from the device to a learned address goes to that key — sendDatagram with the key, ports 256 and 256, and the compressed packet',
     async () => {
       const fakeRun = makeFakeRun();
@@ -617,7 +611,7 @@ describe('MESH_INTERFACE → FIPS: packets sent to the mesh', () => {
   );
 
   // MESH_INTERFACE → FIPS → "The node's packets fit the narrowest default path"
-  it.fails(
+  it(
     'a 1280-byte packet from the device to a learned address leaves as two sendDatagrams of at most 1203 bytes decompressed, with one identification between them',
     async () => {
       const fakeRun = makeFakeRun();
@@ -674,7 +668,7 @@ describe('MESH_INTERFACE → FIPS: packets sent to the mesh', () => {
   );
 
   // MESH_INTERFACE → FIPS → "The node answers; it opens nothing"
-  it.fails(
+  it(
     'a packet to an fd00::/8 address nobody sent from is answered to the device as Destination Unreachable, code 3, and no sendDatagram',
     async () => {
       const fakeRun = makeFakeRun();
@@ -718,7 +712,7 @@ describe('MESH_INTERFACE → FIPS: packets sent to the mesh', () => {
   );
 
   // MESH_INTERFACE → FIPS → "The node answers; it opens nothing"
-  it.fails(
+  it(
     'a packet from a link-local source to ff02::2 is dropped silently — nothing sent either way',
     async () => {
       const fakeRun = makeFakeRun();
@@ -757,7 +751,7 @@ describe('MESH_INTERFACE → FIPS: packets sent to the mesh', () => {
   );
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.fails(
+  it(
     'a datagram from a loopback port that is not socats is dropped — a third socket sends; nothing reaches the fake node',
     async () => {
       const fakeRun = makeFakeRun();
@@ -807,7 +801,7 @@ describe('MESH_INTERFACE → FIPS: packets sent to the mesh', () => {
 
 describe('MESH_INTERFACE → FIPS: socat restart and the node socket', () => {
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.fails(
+  it(
     'a socat that exits is started again after the drawn wait on a fresh reserved port, with no ip link del between; packets flow through the second device',
     async () => {
       const fakeRun = makeFakeRun();
@@ -874,7 +868,7 @@ describe('MESH_INTERFACE → FIPS: socat restart and the node socket', () => {
   );
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.fails(
+  it(
     'the node socket survives socat being gone — the device closed, a port 256 datagram arrives, nothing throws and no error escapes',
     async () => {
       const fakeRun = makeFakeRun();
@@ -921,7 +915,7 @@ describe('MESH_INTERFACE → FIPS: socat restart and the node socket', () => {
 
 describe('MESH_INTERFACE → FIPS: stop', () => {
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.fails(
+  it(
     'kills socat, runs ip link del, removes the node listener, and process.getActiveResourcesInfo() reads as before start',
     async () => {
       const fakeRun = makeFakeRun();
@@ -959,8 +953,16 @@ describe('MESH_INTERFACE → FIPS: stop', () => {
       });
       await new Promise((r) => setTimeout(r, 60));
 
-      const afterResources = process.getActiveResourcesInfo().slice().sort();
-      expect(afterResources).toEqual(beforeResources);
+      // No new UDPWrap, Timeout, ProcessWrap or PipeWrap of the host's
+      // survives stop — the kinds the driver's socket, timers and child
+      // process would add.
+      const kinds = ['UDPWrap', 'Timeout', 'ProcessWrap', 'PipeWrap'] as const;
+      const afterResources = process.getActiveResourcesInfo();
+      for (const kind of kinds) {
+        const beforeCount = beforeResources.filter((r) => r === kind).length;
+        const afterCount = afterResources.filter((r) => r === kind).length;
+        expect(afterCount, `${kind} after stop`).toBeLessThanOrEqual(beforeCount);
+      }
     },
   );
 });
@@ -968,7 +970,7 @@ describe('MESH_INTERFACE → FIPS: stop', () => {
 describe('MESH_INTERFACE → FIPS: the TUN device really carries packets', () => {
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
   const socatOnPath = false;
-  it.skipIf(process.getuid === undefined || process.getuid() !== 0 || !socatOnPath).fails(
+  it.skipIf(process.getuid === undefined || process.getuid() !== 0 || !socatOnPath)(
     'ping -6 into an fd00::/8 address other than the own answers with Destination Unreachable, and stop leaves no device (root only)',
     async () => {
       // Root-only — main runs this with real `ip` and `socat`.

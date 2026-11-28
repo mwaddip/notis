@@ -190,6 +190,13 @@ export const FIPS_IPV6_WEBRTC_PORT: 9733 = 9733;
 export const FIPS_IPV6_CACHE_MAX: 4096 = 4096;
 
 /**
+ * MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+ * — the name of the persistent TUN device the node makes and `socat`
+ * attaches to.
+ */
+export const FIPS_IPV6_DEVICE = 'notis0';
+
+/**
  * MESH_INTERFACE → FIPS → "The built-in list is the public test nodes" —
  * the seven public test nodes the FIPS project keeps for new nodes and
  * integration testing, in the contract's order. Each accepts a link
