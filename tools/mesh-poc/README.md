@@ -3,7 +3,7 @@
 A browser page reaches a Notis node's HTTP API **by the node's Ed25519 key**, over libp2p, from a
 handful of first-contact nodes and **no DNS name**. The mesh runs inside each devnet `@dagsocial/node` — the
 node answers the mesh endpoint from its own HTTP, byte for byte. The stage runs the whole
-machinery inside Linux network namespaces on one host and the ten scenarios in
+machinery inside Linux network namespaces on one host and the eleven scenarios in
 `MESH_INTERFACE → Acceptance` drive it from the browser's side.
 
 ## Threat model
@@ -35,6 +35,7 @@ reaching the inviter by key — are later work; they are not here.
 | 11 | A node added by the reader by hand is dialled at its private address; a remote node offering a private address is refused. | `MESH_INTERFACE → Discovery → "A node added by hand"` |
 | 12 | A browser whose host routes to one node alone reaches another node by key through it over FIPS; a node reached that way and then cut reads `retry`, never `blacklisted`; a browser with direct paths opens no FIPS link. | `MESH_INTERFACE → Acceptance → "Through one node"` |
 | 13 | Two Notis nodes whose only FIPS path runs through a FIPS node that is no Notis node reach each other over it; the stranger lists both among its peers; the browser reads one through the other over FIPS, its answers byte-for-byte equal to the direct read, with the stranger's forwarded count rising across the probe. | `MESH_INTERFACE → Acceptance → "Through a stranger"` |
+| 14 | A host behind a FIPS gateway — the original FIPS daemon's release and its `fips-gateway` — resolves a node's `<npub>.fips` at the gateway, dials WebRTC-direct at the pool address, and reads the node's answers byte-for-byte equal to its direct HTTP answers; a TCP connection to the node's HTTP port at the pool address does not answer; with the node's `socat` killed, the host reads the node again once `socat` is back. | `MESH_INTERFACE → Acceptance → "Through a gateway"` |
 
 **Non-goals** — these are out of scope: multi-hop routing, DMs, node identities on chain and
 vouches, ranking by vouches, a remembered tip, any change to the node, the extension or the
@@ -126,7 +127,7 @@ timeout 10m  pnpm -r build
 timeout  5m  pnpm --filter @dagsocial/mesh-poc page:build
 
 timeout 20m  pnpm --filter @dagsocial/mesh-poc stage:up
-timeout  2h  pnpm --filter @dagsocial/mesh-poc stage:run       # default order: s1 s2 s3 s4 s5 s6 s7 s8 s9 s10
+timeout  2h  pnpm --filter @dagsocial/mesh-poc stage:run       # default order: s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11
 timeout  1m  pnpm --filter @dagsocial/mesh-poc stage:report
 timeout  5m  pnpm --filter @dagsocial/mesh-poc stage:down
 ```
@@ -160,8 +161,8 @@ timeout  5m  pnpm --filter @dagsocial/mesh-poc stage:down
   every recorded PID is alive, and prints `stage up: <N> processes, <M> namespaces`. On
   failure it rolls back exactly what it created (SIGTERMs each recorded PID, deletes each
   namespace in reverse order, removes `/etc/netns/notismesh-*`).
-- **`stage:run [<name>...]`** runs the named scenarios in the order given (default: all ten,
-  `s1 s2 s3 s4 s5 s6 s7 s8 s9 s10`). Writes `stage/out/scenarios/<name>.json` per scenario:
+- **`stage:run [<name>...]`** runs the named scenarios in the order given (default: all eleven,
+  `s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11`). Writes `stage/out/scenarios/<name>.json` per scenario:
   `{ scenario, startedAt, endedAt, steps, faults }`, each step `{ name, verdict, measurement,
   timeMs }`. **A step that times out or throws is `FAIL`; the scenario's faults are removed and
   the run goes on. A step that did not run reads `skipped`, never a pass.** Each scenario writes
@@ -217,7 +218,7 @@ only `stage/out/pids.json`** — every other file under `stage/out/` stays, for 
 over after a run; the next `stage:up` rotates the whole `stage/out/` directory to
 `stage/out.prev/` (replacing any older `.prev`) at its start.
 
-## The ten scenarios
+## The eleven scenarios
 
 Each scenario's step list is `verdicts.mjs`'s rules in order. A `PASS` requires **positive
 evidence**: a vacuous read (no connection, no measurement) is never a pass. A step reads `skipped`
@@ -458,6 +459,38 @@ verdicts read entries by `status`, `transport` and (where present) `via` on the 
 state, or by the fault's own measurement; none of them counts peers or links on pub1's or
 pub2's own side, and the stage default's `config.json` carries no FIPS addresses, so the
 browser never dials FIPS outside s9 and s10.
+
+### s11 — Through a gateway (`MESH_INTERFACE → Acceptance → "Through a gateway"`)
+
+Four sub-steps. A `gateway` host runs the original FIPS daemon's release (v0.5.3) alongside
+`fips-gateway` in one namespace; a `lanclient` host sits behind it on an IPv6 LAN
+(`2001:db8:1::/64`, gateway `::1`, client `::2` — RFC 3849 documentation space, outside
+`fd00::/8` and the pool). The gateway's daemon peers with the stranger (`FIPS_PUBLIC_PEERS`),
+so a packet from the gateway to pub1 rides gateway → stranger → pub1, the public mesh's shape.
+`pub1` runs with `FIPS_IPV6=on` under `setpriv --inh-caps=+net_admin --ambient-caps=+net_admin`
+so its TUN driver creates `notis0` through `ip` and attaches `socat` to it as the invoking user.
+
+| # | Step | Pass condition | What breaks it |
+|---|---|---|---|
+| 1 | `the gateway answers pub1's name` | `dig AAAA <pub1's npub>.fips @2001:db8:1::1` in `lanclient` answers one IPv6 address, and the address falls inside the gateway's pool (`fd01::/112`, measured 2026-11-28 by hand). Measures `name`, `poolAnswer`, `pool`, `digStdout`. `verdictS11Resolve`. | A `NXDOMAIN`; an address outside the pool; a dig timeout. |
+| 2 | `probes byte for byte, client reached pub1 at the pool address` | `miner-steady` paused as s9 does; `ipv6-client.mjs` in `notismesh-lanclient` runs `startMeshClient` with pub1 alone at `/ip6/<answer>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<ch>/p2p/<id>`, waits for the state to read pub1 as `ok`, `trailing` or `behind` with `transport === 'webrtc-direct'`, and reads `/blocks/current` and `/nipopow/proof/24/20` through the client's `fetch`. Each pair's `sha256` and `bytes` equal the direct read, and the client reached pub1 at the pool address alone (not at any other). The state wait is bounded at 150 s — three whole checks, four retries' whole upper bound, plus 30 s of daemon-session slack — because pub1's first dial may fail while the gateway's daemon makes its session (measured 2026-11-28, 1 of 3 first packets lost), and the client retries on its own schedule. Measures `nodeId`, `poolAnswer`, `reachedAtPool`, `reachedAddr`, `transport`, `probes`. `verdictS11Probe`. | A probe mismatch; the client reached pub1 at another address; the state never read pub1 over `webrtc-direct` within the wait. |
+| 3 | `the filter — a TCP connection to pub1's HTTP port at the pool address does not answer` | From `lanclient`, `curl --connect-timeout 5 http://[<answer>]:<pub1's HTTP port>/` fails (refused or timed out — measured; `MESH_INTERFACE → FIPS → "From the mesh, the node's kernel sees only what the node serves there"`). Measures `poolAnswer`, `httpPort`, `dialFailed`, `reason`. `verdictS11Filter`. | A dial that connected. |
+| 4 | `` `socat` comes back `` | In pub1's namespace, the `socat` whose argv names `tun-name=notis0` is killed with `SIGKILL`; a new PID appears within `RETRY_BASE_MS + 5 s` (the first retry's whole upper bound plus `socat`'s spawn slack); a second mesh read of `/blocks/current` through the IPv6 client equals the direct read byte for byte. Measures `pidBefore`, `pidAfter`, `direct`, `probeAfter`. `verdictS11Restart`. | `socat` never restarts; the second probe does not equal the direct read. |
+
+**What this holds** (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its
+operator turns it on"`, `→ "A TUN device `socat` holds carries the packets"`, `→ "From the mesh,
+the node's kernel sees only what the node serves there"`): a Notis node with `FIPS_IPV6=on`
+answers as an IPv6 host at its mesh address, so a host behind a FIPS gateway reaches the node
+through ordinary IPv6. The node's TUN device is `notis0`, persistent, and `socat` carries the
+packets between the device and the node on loopback; a `socat` that exits is started again. The
+node's HTTP API binds every address, but only UDP to `FIPS_IPV6_WEBRTC_PORT` and ICMPv6 of
+specific types reach the kernel from the mesh.
+
+**What a tester reports:** the daemon's first packet from the gateway to pub1 may be lost while
+the daemon makes its session (measured 2026-11-28 by hand; 1 of 3 at v0.5.3), and the client's
+first dial over WebRTC-direct lands at that packet's expense. The wait bound accepts the loss;
+a step whose state never settles within the bound reports the daemon's log tail so a reader can
+see which pass failed.
 
 ## Firefox by hand
 

@@ -615,8 +615,19 @@ describe('stage up --dry-run', () => {
       // Chromium, Pebble and the stranger FIPS daemon are external
       // binaries, not Node — they still pass through the `sudo -u
       // <user> -- env` wrap, but the final executable is their own
-      // absolute path.
-      expect(line, line).toMatch(new RegExp(`sudo -u ${user} --`));
+      // absolute path. MESH_INTERFACE → Acceptance → "Through a gateway"
+      // — the gateway's daemon and `fips-gateway` need TUN and nftables,
+      // which the invoking user cannot do with `sudo -u`, so the two
+      // run as root and are the one exception the user-wrap rule
+      // carries. pub1 with `FIPS_IPV6=on` runs through `setpriv
+      // --reuid=<user> ... --ambient-caps=+net_admin`, which names the
+      // invoking user in a different form (`MESH_INTERFACE → FIPS → "A
+      // node is an IPv6 host on the mesh when its operator turns it
+      // on"`).
+      if (line.startsWith('[spawn:fips:gateway')) continue;
+      const userWrap = new RegExp(`sudo -u ${user} --`);
+      const capsWrap = new RegExp(`setpriv --reuid=${user} --regid=${user}`);
+      expect(line, line).toSatisfy((l: string) => userWrap.test(l) || capsWrap.test(l));
       if (line.startsWith('[spawn:chromium]') || line.startsWith('[spawn:pebble]')) continue;
       if (line.startsWith('[spawn:fips:')) continue;
       expect(line, `spawn must name an absolute Node 24 binary: ${line}`).toContain(nodeAbs);

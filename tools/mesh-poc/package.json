@@ -35,7 +35,8 @@
     "@libp2p/yamux": "8.0.7",
     "@multiformats/multiaddr": "13.0.3",
     "@noble/curves": "2.2.0",
-    "libp2p": "3.5.1"
+    "libp2p": "3.5.1",
+    "node-datachannel": "0.33.6"
   },
   "devDependencies": {
     "@peculiar/x509": "^2.2.0",

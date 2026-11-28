@@ -138,6 +138,14 @@ export function assertTopologyWhole(topology) {
       if (!isIp(host.insideGateway)) {
         errors.push(`host ${name}: insideGateway must be an IP literal`);
       }
+    } else if (host.role === 'lanclient') {
+      // MESH_INTERFACE → Acceptance → "Through a gateway" — the LAN host
+      // has no address on the internet bridge; its only link is an IPv6
+      // LAN veth to the gateway. `lanAddr` carries the IPv6 the LAN
+      // assigns it.
+      if (!isIp(host.lanAddr)) {
+        errors.push(`host ${name}: lanAddr must be an IPv6 literal, not ${JSON.stringify(host.lanAddr)}`);
+      }
     } else {
       if (!isIp(host.addr)) {
         errors.push(`host ${name}: addr must be an IP literal, not ${JSON.stringify(host.addr)}`);
@@ -146,8 +154,14 @@ export function assertTopologyWhole(topology) {
     if (host.parent !== undefined) {
       if (typeof host.parent !== 'string' || hosts[host.parent] === undefined) {
         errors.push(`host ${name}: parent ${JSON.stringify(host.parent)} is not a host`);
-      } else if (hosts[host.parent].role !== 'nat') {
-        errors.push(`host ${name}: parent ${host.parent} is not a NAT router`);
+      } else {
+        const parentRole = hosts[host.parent].role;
+        // MESH_INTERFACE → Acceptance → "Through a gateway" — a parent is
+        // either a NAT router (natA/natB/natC) or a FIPS gateway
+        // (`host.role === 'gateway'`) that carries the LAN veth.
+        if (parentRole !== 'nat' && parentRole !== 'gateway') {
+          errors.push(`host ${name}: parent ${host.parent} is not a NAT router or gateway`);
+        }
       }
     }
   }

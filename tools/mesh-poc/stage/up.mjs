@@ -123,6 +123,33 @@ function userWrap(ns, env, binary = NODE_ABS) {
   ];
 }
 
+// MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its
+// operator turns it on" — a Notis node run with `FIPS_IPV6=on` needs
+// `CAP_NET_ADMIN` ambient so `ip` and `socat` the driver spawns inherit
+// it across execve. `setpriv` carries the capability across the uid
+// change: `--inh-caps=+net_admin` makes the cap inheritable, and
+// `--ambient-caps=+net_admin` adds it to the ambient set — the kernel
+// path that keeps a cap across `execve` for a non-root uid. `setpriv`
+// starts as root (the outer `sudo ip netns exec` already is), reads the
+// invoking user's uid/gid, and the inner `env` + `node` see
+// `cap_net_admin` in permitted+inheritable+ambient. The child's own
+// `socat`/`ip` spawns inherit it unchanged.
+function capsWrap(ns, env, cap, binary = NODE_ABS) {
+  return [
+    'sudo', 'ip', 'netns', 'exec', ns,
+    'setpriv',
+    `--reuid=${INVOKING_USER}`,
+    `--regid=${INVOKING_USER}`,
+    '--init-groups',
+    `--inh-caps=+${cap}`,
+    `--ambient-caps=+${cap}`,
+    '--keep-caps',
+    '--',
+    'env', ...userEnv(env),
+    binary,
+  ];
+}
+
 // MESH_INTERFACE → Acceptance — every wait the exec path performs is
 // recorded (printed, in dry-run) so a reader sees what the real `up` is
 // going to block on. The exec path runs the actual poll beside this
@@ -509,6 +536,14 @@ for (const [name, host] of Object.entries(topology.hosts)) {
   const ns = nsOf(name);
   log.shell('sudo', ['ip', 'netns', 'add', ns], { privileged: true });
   log.shell('sudo', ['ip', '-n', ns, 'link', 'set', 'lo', 'up'], { privileged: true });
+
+  if (host.role === 'lanclient') {
+    // MESH_INTERFACE → Acceptance → "Through a gateway" — the LAN host
+    // has no address on the internet bridge; its only link is the IPv6
+    // LAN veth to the gateway, created in Phase 6c. `ip netns add` ran
+    // above, so the namespace exists for Phase 6c to attach a veth to.
+    continue;
+  }
 
   if (host.role === 'nat') {
     // Outside: veth from the bridge namespace to this NAT router. The add
@@ -901,6 +936,134 @@ if (strangerHost !== undefined) {
 }
 
 // -----------------------------------------------------------------------
+// Phase 6c: the FIPS gateway (MESH_INTERFACE → Acceptance → "Through a
+// gateway") — the v0.5.3 daemon beside fips-gateway in one namespace,
+// a LAN veth to the lanclient with 2001:db8:1::/64, and a route from
+// the client to the pool via the gateway. The daemon writes its control
+// socket under `/run/fips/` on the host (a namespace shares `/run`);
+// `fips-gateway` writes `/run/fips/gateway.sock` beside it. Both run
+// as root — TUN and nftables need it.
+// -----------------------------------------------------------------------
+
+const gatewayHost = topology.hosts.gateway;
+const lanclientHost = topology.hosts.lanclient;
+
+if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !== undefined) {
+  const gatewayNs = nsOf('gateway');
+  const lanNs = nsOf('lanclient');
+  const gatewayDir = join(OUT_DIR, 'gateway');
+  const gatewayYamlPath = join(gatewayDir, 'fips.yaml');
+  const gatewayPubPath = join(gatewayDir, 'fips.pub');
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — the daemon's
+  // control socket lives under `/run/fips/` on the host; a namespace
+  // shares `/run`, so the gateway's `fips-gateway` writes its own
+  // `gateway.sock` there, and `down.mjs` removes both at teardown. A
+  // longer path overruns `SUN_LEN` (measured 2026-11-28 by hand).
+  const gatewayRunDir = '/run/fips';
+  const gatewayDaemonSock = `${gatewayRunDir}/control.sock`;
+  const gatewayFipsctlSock = `${gatewayRunDir}/gateway.sock`;
+  const inner = `fips-${FIPS_VERSION}-linux-x86_64`;
+  const fipsBin = join(CACHE_DIR, inner, 'fips');
+  const fipsctlBin = join(CACHE_DIR, inner, 'fipsctl');
+  // `fips-gateway` is the v0.5.3 tarball's companion binary; the brief
+  // measurement names its path (`stage/cache/fips-0.5.3-linux-x86_64/`).
+  // A release that does not carry one refuses at the `test -x` line.
+  const fipsGatewayBin = join(CACHE_DIR, inner, 'fips-gateway');
+
+  log.shell('mkdir', ['-p', gatewayDir]);
+  log.shell('sh', ['-c', `test -f ${gatewayPubPath} || ${fipsctlBin} keygen -d ${gatewayDir}`]);
+  log.shell('sudo', ['sh', '-c', `mkdir -p ${gatewayRunDir}`], { privileged: true });
+  log.shell('sh', ['-c', `test -x ${fipsGatewayBin}`]);
+
+  // Write the gateway's fips.yaml. The configuration is the one measured
+  // 2026-11-28 by hand to carry a packet (`prompts/au1-unit2-measurements.md
+  // → Step 4 — the gateway by hand`): TUN + DNS + UDP at the internet
+  // address, gateway block with the pool, LAN interface and DNS listen,
+  // one static peer at the stranger's address so pub1 is reached through
+  // stranger → pub1.
+  const yamlBody = [
+    '# MESH_INTERFACE → Acceptance → "Through a gateway"',
+    'node:',
+    '  identity:',
+    '    persistent: true',
+    'tun:',
+    '  enabled: true',
+    '  name: fips0',
+    '  mtu: 1280',
+    'dns:',
+    '  enabled: true',
+    '  port: 5354',
+    'transports:',
+    '  udp:',
+    `    bind_addr: "${gatewayHost.addr}:${gatewayHost.gateway.udpPort}"`,
+    '    accept_connections: true',
+    'gateway:',
+    '  enabled: true',
+    `  pool: "${gatewayHost.gateway.pool}"`,
+    `  lan_interface: "vp-${gatewayHost.gateway.lanVeth}"`,
+    '  dns:',
+    `    listen: "${gatewayHost.gateway.dnsListen}"`,
+    `    upstream: "${gatewayHost.gateway.dnsUpstream}"`,
+    '    ttl: 60',
+    'peers:',
+    `  - "${strangerCfg.npub}@${strangerHost.addr}:${strangerHost.fips.udpPort}"`,
+    '',
+  ].join('\n');
+  const yamlPlan = `[plan] write ${gatewayYamlPath}`;
+  log.records.push(yamlPlan);
+  if (dryRun) process.stdout.write(yamlPlan + '\n');
+  else writeFileSync(gatewayYamlPath, yamlBody);
+
+  // The LAN veth — one end in gateway's namespace, the other in
+  // lanclient's. The gateway side holds 2001:db8:1::1/64; the client
+  // side holds 2001:db8:1::2/64. `nodad` on both addresses so IPv6 DAD
+  // does not race the first dial.
+  const lanVethGateway = `v-${gatewayHost.gateway.lanVeth}`;
+  const lanVethClient = `v-${gatewayHost.gateway.lanVeth}-c`;
+  log.shell('sudo', ['ip', '-n', gatewayNs, 'link', 'add', lanVethGateway, 'type', 'veth', 'peer', 'name', lanVethClient, 'netns', lanNs], { privileged: true });
+  log.shell('sudo', ['ip', '-n', gatewayNs, 'addr', 'add', `${gatewayHost.gateway.lanAddr}/64`, 'nodad', 'dev', lanVethGateway], { privileged: true });
+  log.shell('sudo', ['ip', '-n', gatewayNs, 'link', 'set', lanVethGateway, 'up'], { privileged: true });
+  log.shell('sudo', ['ip', '-n', lanNs, 'addr', 'add', `${lanclientHost.lanAddr}/64`, 'nodad', 'dev', lanVethClient], { privileged: true });
+  log.shell('sudo', ['ip', '-n', lanNs, 'link', 'set', lanVethClient, 'up'], { privileged: true });
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — the client's
+  // route to the pool via the gateway: a dial to a pool address lands
+  // on the gateway's `fips-gateway` NAT, which rewrites to pub1.
+  log.shell('sudo', ['ip', '-n', lanNs, 'route', 'add', gatewayHost.gateway.pool, 'via', gatewayHost.gateway.lanAddr], { privileged: true });
+
+  // The gateway's sysctls (measured 2026-11-28 by hand): IPv6 forwarding
+  // on and proxy_ndp on. Without proxy_ndp the LAN's neighbors do not
+  // learn the pool's addresses live on the gateway.
+  log.shell('sudo', ['ip', 'netns', 'exec', gatewayNs, 'sysctl', '-w', 'net.ipv6.conf.all.forwarding=1'], { privileged: true });
+  log.shell('sudo', ['ip', 'netns', 'exec', gatewayNs, 'sysctl', '-w', 'net.ipv6.conf.all.proxy_ndp=1'], { privileged: true });
+
+  // Start the daemon and `fips-gateway` as root. The tarball holds both
+  // binaries beside `fipsctl`. The daemon's control socket writes under
+  // `/run/fips/control.sock`; `fips-gateway` writes its own `gateway.sock`
+  // beside it. Each takes its config from the gateway's `fips.yaml`.
+  // `log.spawn` records the pid in `pids.json` so `down.mjs` ends the
+  // tree and `rm`s the sockets.
+  const daemonArgv = [
+    'sudo', 'ip', 'netns', 'exec', gatewayNs,
+    'env', `XDG_RUNTIME_DIR=${gatewayRunDir.replace(/\/fips$/, '')}`, 'RUST_LOG=debug',
+    fipsBin, '-c', gatewayYamlPath,
+  ];
+  log.spawn(daemonArgv, { description: 'fips:gateway-daemon', logPath: logPathFor('fips:gateway-daemon') });
+  recordWait(`fips:gateway-daemon answers fipsctl -s ${gatewayDaemonSock} show status`);
+
+  const gatewayArgv = [
+    'sudo', 'ip', 'netns', 'exec', gatewayNs,
+    'env', `XDG_RUNTIME_DIR=${gatewayRunDir.replace(/\/fips$/, '')}`, 'RUST_LOG=debug',
+    fipsGatewayBin, '-c', gatewayYamlPath,
+  ];
+  log.spawn(gatewayArgv, { description: 'fips:gateway', logPath: logPathFor('fips:gateway') });
+  recordWait(`fips:gateway writes ${gatewayFipsctlSock} and logs "fips-gateway running"`);
+  // Dry-run records this socket path and the removals for a reader.
+  log.records.push(`[plan] fips-gateway writes ${gatewayFipsctlSock}; stage:down removes it and ${gatewayRunDir} when empty`);
+  // Document the observation for main (the first packet lost measurement):
+  log.records.push(`[plan] step 2's client waits on its own retry; the gateway's first inbound datagram may be lost while the daemon makes its session (measured 2026-11-28)`);
+}
+
+// -----------------------------------------------------------------------
 // Phase 7: one Notis node per host, the hostile-upstream redirect lie
 // -----------------------------------------------------------------------
 
@@ -1080,10 +1243,22 @@ function spawnNotisForHost(name, host) {
       notisEnv.FIPS_PUBLIC = 'on';
       notisEnv.FIPS_PUBLIC_PEERS = `${strangerCfg.npub}@${strangerHost.addr}:${strangerHost.fips.udpPort}`;
     }
+    // MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when
+    // its operator turns it on" — pub1 answers as an IPv6 host at its
+    // mesh address: the TUN driver creates `notis0` and attaches
+    // `socat` through `ip` and `socat`, both of which need
+    // `CAP_NET_ADMIN`. The node runs as the invoking user; `setpriv`
+    // keeps `cap_net_admin` ambient across the uid change (`--inh-caps`
+    // + `--ambient-caps`), and `socat` and `ip` inherit it.
+    if (name === 'pub1' && topology.hosts.gateway !== undefined) {
+      notisEnv.FIPS_IPV6 = 'on';
+    }
   }
 
   const notisLogPath = logPathFor(`notis:${name}`);
-  const child = log.spawn(userWrap(ns, notisEnv).concat([notisNodeEntry]), { description: `notis:${name}`, logPath: notisLogPath });
+  const needsCaps = name === 'pub1' && notisEnv.FIPS_IPV6 === 'on';
+  const wrap = needsCaps ? capsWrap(ns, notisEnv, 'net_admin') : userWrap(ns, notisEnv);
+  const child = log.spawn(wrap.concat([notisNodeEntry]), { description: `notis:${name}`, logPath: notisLogPath });
 
   if (isMeshHost && !dryRun) {
     // NODE_INTERFACE → "A mesh node prints its identity line" —

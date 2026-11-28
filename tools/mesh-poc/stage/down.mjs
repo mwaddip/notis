@@ -233,6 +233,16 @@ for (const ns of namespacesToRemove) {
   run('sudo', ['rm', '-rf', `/etc/netns/${ns}`], { privileged: true, allowFail: true });
 }
 
+// MESH_INTERFACE → Acceptance → "Through a gateway" — `fips-gateway`
+// writes `/run/fips/gateway.sock` on the host (a namespace shares
+// `/run`); the daemon writes its control socket beside it. The
+// namespace delete above removes everything else, but `/run/fips/`
+// lives on the host — remove the sockets here, and `rmdir` the
+// directory when it is empty (`rmdir` refuses a non-empty directory,
+// so an operator's own file left there is kept).
+run('sudo', ['rm', '-f', '/run/fips/gateway.sock', '/run/fips/control.sock'], { privileged: true, allowFail: true });
+run('sudo', ['sh', '-c', 'rmdir /run/fips 2>/dev/null || true'], { privileged: true, allowFail: true });
+
 if (!dryRun) {
   if (existsSync(PIDS_PATH)) {
     rmSync(PIDS_PATH);

@@ -1862,45 +1862,44 @@ describe("s10 — the nft argvs pass nft -c under unshare -rn", () => {
 // MESH_INTERFACE → Acceptance → "Through a gateway" — the three pure
 // helpers scenario 11 feeds its measurements from: the pool test of an
 // address, the client's first-contact multiaddr from an identity and a
-// DNS answer, and the `socat` PID picked from a process list. Each
-// case is `it.fails` at the branch's start; the flip commit runs them
-// as plain `it` with the measurement pinned.
+// DNS answer, and the `socat` PID picked from a process list.
 describe('s11 — addressInPool (the gateway\'s pool test)', () => {
   const POOL = 'fd01::/112';
-  it.fails('an address inside fd01::/112 answers true', () => {
+  it('an address inside fd01::/112 answers true', () => {
     expect(s11.addressInPool('fd01::a0e2', POOL)).toBe(true);
   });
-  it.fails('an address outside fd01::/112 answers false', () => {
+  it('an address outside fd01::/112 answers false', () => {
     expect(s11.addressInPool('fd02::1', POOL)).toBe(false);
   });
-  it.fails('fd01::0 — the low end of the pool — answers true', () => {
+  it('fd01::0 — the low end of the pool — answers true', () => {
     expect(s11.addressInPool('fd01::', POOL)).toBe(true);
   });
-  it.fails('an address that falls outside the 112-bit prefix answers false', () => {
+  it('an address that falls outside the 112-bit prefix answers false', () => {
     // POOL = fd01::/112: its prefix is fd01:0000:0000:0000:0000:0000:0000::,
     // i.e. the first 14 bytes are zero past fd:01. An address whose 3rd
     // group is non-zero differs in the first 48 bits and so lands outside.
     expect(s11.addressInPool('fd01:ffff:ffff::', POOL)).toBe(false);
   });
-  it.fails('a malformed address answers false, not a throw', () => {
+  it('a malformed address answers false, not a throw', () => {
     expect(s11.addressInPool('not an address', POOL)).toBe(false);
   });
-  it.fails('a malformed pool answers false, not a throw', () => {
+  it('a malformed pool answers false, not a throw', () => {
     expect(s11.addressInPool('fd01::1', 'not a pool')).toBe(false);
   });
-  it.fails('a pool with no / answers false', () => {
+  it('a pool with no / answers false', () => {
     expect(s11.addressInPool('fd01::1', 'fd01::')).toBe(false);
   });
-  it.fails('a pool with a prefix out of range answers false', () => {
+  it('a pool with a prefix out of range answers false', () => {
     expect(s11.addressInPool('fd01::1', 'fd01::/129')).toBe(false);
   });
 });
 
 describe('s11 — firstContactMultiaddrFromIdentity', () => {
   // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
-  // mesh address" — the dialled multiaddr carries the pool address the
-  // gateway's DNS answered, `FIPS_IPV6_WEBRTC_PORT`, the certhash from
-  // pub1's own WebRTC-direct address and pub1's peer id.
+  // mesh address and announces it nowhere" — the dialled multiaddr
+  // carries the pool address the gateway's DNS answered,
+  // `FIPS_IPV6_WEBRTC_PORT`, the certhash from pub1's own WebRTC-direct
+  // address and pub1's peer id.
   const PEER_ID = '12D3KooWCnwwicBE8ujqkyzjbT4xPyFqggDxJdeNVcBehtt3AHiA';
   const CERTHASH = 'uEiAE_EXAMPLE_CERTHASH_BYTES______________________';
   const IDENTITY = {
@@ -1914,21 +1913,21 @@ describe('s11 — firstContactMultiaddrFromIdentity', () => {
   };
   const POOL_ANSWER = 'fd01::a0e2';
   const WEBRTC_PORT = 9733;
-  it.fails('builds an /ip6/<pool>/udp/<port>/webrtc-direct/certhash/<ch>/p2p/<id> address', () => {
+  it('builds an /ip6/<pool>/udp/<port>/webrtc-direct/certhash/<ch>/p2p/<id> address', () => {
     const addr = s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, WEBRTC_PORT);
     expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/${WEBRTC_PORT}/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
   });
-  it.fails('an identity with no /webrtc-direct/certhash/.../p2p/ entry throws', () => {
+  it('an identity with no /webrtc-direct/certhash/.../p2p/ entry throws', () => {
     const noWebrtc = { ...IDENTITY, multiaddrs: [`/ip4/11.100.0.11/tcp/4002/p2p/${PEER_ID}`] };
     expect(() => s11.firstContactMultiaddrFromIdentity(noWebrtc, POOL_ANSWER, WEBRTC_PORT)).toThrow(/webrtc-direct/);
   });
-  it.fails('a null identity throws with a readable message', () => {
+  it('a null identity throws with a readable message', () => {
     expect(() => s11.firstContactMultiaddrFromIdentity(null, POOL_ANSWER, WEBRTC_PORT)).toThrow();
   });
-  it.fails('an empty pool answer throws', () => {
+  it('an empty pool answer throws', () => {
     expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, '', WEBRTC_PORT)).toThrow(/poolAddr/);
   });
-  it.fails('a webrtc port out of range throws', () => {
+  it('a webrtc port out of range throws', () => {
     expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 0)).toThrow();
     expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 65_536)).toThrow();
   });
@@ -1944,22 +1943,22 @@ describe('s11 — pickSocatPid (from a `ps -eo pid,args` listing)', () => {
     '  121 /usr/bin/node /opt/dagsocial/node.js',
     '  122 /usr/bin/socat TUN,tun-name=tun7,tun-type=tun,iff-no-pi,iff-up UDP4:127.0.0.1:1,bind=127.0.0.1:2',
   ].join('\n');
-  it.fails('picks the socat whose argv names tun-name=notis0', () => {
+  it('picks the socat whose argv names tun-name=notis0', () => {
     expect(s11.pickSocatPid(PS, 'notis0')).toBe(120);
   });
-  it.fails('a device with no socat answers null', () => {
+  it('a device with no socat answers null', () => {
     expect(s11.pickSocatPid(PS, 'notis9')).toBeNull();
   });
-  it.fails('an empty listing answers null', () => {
+  it('an empty listing answers null', () => {
     expect(s11.pickSocatPid('', 'notis0')).toBeNull();
   });
-  it.fails('a non-string listing answers null, not a throw', () => {
+  it('a non-string listing answers null, not a throw', () => {
     expect(s11.pickSocatPid(null as unknown as string, 'notis0')).toBeNull();
   });
-  it.fails('an empty device name answers null', () => {
+  it('an empty device name answers null', () => {
     expect(s11.pickSocatPid(PS, '')).toBeNull();
   });
-  it.fails('a line whose first column is not a positive integer is skipped', () => {
+  it('a line whose first column is not a positive integer is skipped', () => {
     const bad = '  nope /usr/bin/socat TUN,tun-name=notis0,tun-type=tun,iff-no-pi,iff-up';
     expect(s11.pickSocatPid(bad, 'notis0')).toBeNull();
   });
@@ -1968,25 +1967,25 @@ describe('s11 — pickSocatPid (from a `ps -eo pid,args` listing)', () => {
 describe('s11 — parseDigShortAaaa (one IPv6 line from `dig +short` stdout)', () => {
   // `dig +short AAAA <name> @<server>` prints one record per line; the
   // first that parses as an IPv6 address is the answer.
-  it.fails('one record line answers that address', () => {
+  it('one record line answers that address', () => {
     expect(s11.parseDigShortAaaa('fd01::a0e2\n')).toBe('fd01::a0e2');
   });
-  it.fails('an empty answer (NXDOMAIN) answers null', () => {
+  it('an empty answer (NXDOMAIN) answers null', () => {
     expect(s11.parseDigShortAaaa('')).toBeNull();
   });
-  it.fails('a comment line is skipped and the next record is read', () => {
+  it('a comment line is skipped and the next record is read', () => {
     expect(s11.parseDigShortAaaa(';; connection timed out; no servers could be reached\n')).toBeNull();
   });
-  it.fails('a line that is not an address is skipped and the next line is read', () => {
+  it('a line that is not an address is skipped and the next line is read', () => {
     expect(s11.parseDigShortAaaa('error: nothing\nfd01::a0e2\n')).toBe('fd01::a0e2');
   });
-  it.fails('accepts a Buffer as stdout', () => {
+  it('accepts a Buffer as stdout', () => {
     expect(s11.parseDigShortAaaa(Buffer.from('fd01::a0e2\n', 'utf8'))).toBe('fd01::a0e2');
   });
 });
 
 describe('s11 — describe() names four steps in the scenario\'s order', () => {
-  it.fails('describe() lists the four steps the brief names', () => {
+  it('describe() lists the four steps the brief names', () => {
     const names = s11.describe();
     expect(names.length).toBe(4);
     expect(names[0]).toMatch(/name/);
@@ -1994,7 +1993,7 @@ describe('s11 — describe() names four steps in the scenario\'s order', () => {
     expect(names[2]).toMatch(/filter/i);
     expect(names[3]).toMatch(/socat/);
   });
-  it.fails('run({dryRun:true}) returns four results, every verdict skipped', async () => {
+  it('run({dryRun:true}) returns four results, every verdict skipped', async () => {
     const r = await s11.run({ dryRun: true, topology: TOPOLOGY, outDir: '/tmp/s11-dry' });
     expect(r.scenario).toBe('s11');
     expect(r.steps.length).toBe(4);
@@ -2002,7 +2001,7 @@ describe('s11 — describe() names four steps in the scenario\'s order', () => {
       expect(step.verdict, step.name).toBe('skipped');
     }
   });
-  it.fails('applyFaults records the miner-steady pause/resume pair', () => {
+  it('applyFaults records the miner-steady pause/resume pair', () => {
     const records: string[] = [];
     const log = { records, dryRun: false, apply: () => {}, removeAll: () => {} };
     s11.applyFaults(log, TOPOLOGY);

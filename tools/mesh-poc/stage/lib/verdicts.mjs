@@ -933,3 +933,156 @@ export function verdictS10Probe(m) {
   if (m.forwardedAfter <= m.forwardedBefore) return 'FAIL';
   return 'PASS';
 }
+
+// MESH_INTERFACE → Acceptance → "Through a gateway" — "resolves a node's
+// `<npub>.fips` at the gateway, dials WebRTC-direct at the pool address
+// it answers". Scenario 11 step 1: `dig AAAA <pub1's npub>.fips @gateway`
+// answers an address inside the pool. Measurement:
+//   `{ name: string, poolAnswer: string|null, pool: string,
+//      digStdout?: string }`.
+export function verdictS11Resolve(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.name !== 'string' || !m.name.endsWith('.fips')) return 'FAIL';
+  if (typeof m.poolAnswer !== 'string') return 'FAIL';
+  if (typeof m.pool !== 'string') return 'FAIL';
+  if (!addressInPoolS11(m.poolAnswer, m.pool)) return 'FAIL';
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "Through a gateway" — "reads the node's
+// answers byte for byte equal to its direct HTTP answers". Scenario 11
+// step 2: each probe's `sha256` and `bytes` equal the direct read, and
+// the client reached pub1 at the pool address alone (`reachedAtPool`
+// true, `reachedAddr` equals `poolAnswer`), its `transport` is
+// `webrtc-direct`. Measurement:
+//   `{ nodeId: string, poolAnswer: string,
+//      reachedAtPool: boolean, reachedAddr: string|null,
+//      transport: string|null,
+//      probes: Array<{ path, probe: { sha256, bytes }|null,
+//                      direct: { sha256, bytes } }> }`.
+export function verdictS11Probe(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.nodeId !== 'string') return 'FAIL';
+  if (typeof m.poolAnswer !== 'string') return 'FAIL';
+  if (m.reachedAtPool !== true) return 'FAIL';
+  if (m.reachedAddr !== m.poolAnswer) return 'FAIL';
+  if (m.transport !== 'webrtc-direct') return 'FAIL';
+  if (!Array.isArray(m.probes) || m.probes.length === 0) return 'FAIL';
+  for (const p of m.probes) {
+    if (p === null || typeof p !== 'object') return 'FAIL';
+    if (typeof p.path !== 'string') return 'FAIL';
+    if (p.direct === null || typeof p.direct !== 'object') return 'FAIL';
+    if (typeof p.direct.sha256 !== 'string' || typeof p.direct.bytes !== 'number') return 'FAIL';
+    if (p.probe === null || typeof p.probe !== 'object') return 'FAIL';
+    if (typeof p.probe.sha256 !== 'string' || typeof p.probe.bytes !== 'number') return 'FAIL';
+    if (p.probe.sha256 !== p.direct.sha256) return 'FAIL';
+    if (p.probe.bytes !== p.direct.bytes) return 'FAIL';
+  }
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "Through a gateway" — "a TCP connection
+// from that host to the node's HTTP port at the pool address does not
+// answer". Scenario 11 step 3: the dial fails within 5 s (refused or
+// timed out). Measurement:
+//   `{ poolAnswer: string, httpPort: number,
+//      dialFailed: boolean, reason: 'refused'|'timed-out'|'ok' }`.
+export function verdictS11Filter(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.poolAnswer !== 'string') return 'FAIL';
+  if (typeof m.httpPort !== 'number') return 'FAIL';
+  if (m.dialFailed !== true) return 'FAIL';
+  if (m.reason !== 'refused' && m.reason !== 'timed-out') return 'FAIL';
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "Through a gateway" — "with the node's
+// `socat` killed, the host reads the node again once `socat` is back".
+// Scenario 11 step 4: a new PID appears within the bound, and the
+// second probe equals the direct read. Measurement:
+//   `{ pidBefore: number, pidAfter: number|null,
+//      direct: { sha256: string, bytes: number },
+//      probeAfter: { sha256: string, bytes: number }|null }`.
+export function verdictS11Restart(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.pidBefore !== 'number') return 'FAIL';
+  if (typeof m.pidAfter !== 'number') return 'FAIL';
+  if (m.pidAfter === m.pidBefore) return 'FAIL';
+  if (m.direct === null || typeof m.direct !== 'object') return 'FAIL';
+  if (typeof m.direct.sha256 !== 'string' || typeof m.direct.bytes !== 'number') return 'FAIL';
+  if (m.probeAfter === null || typeof m.probeAfter !== 'object') return 'FAIL';
+  if (typeof m.probeAfter.sha256 !== 'string' || typeof m.probeAfter.bytes !== 'number') return 'FAIL';
+  if (m.probeAfter.sha256 !== m.direct.sha256) return 'FAIL';
+  if (m.probeAfter.bytes !== m.direct.bytes) return 'FAIL';
+  return 'PASS';
+}
+
+/**
+ * MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its
+ * operator turns it on" — the pool test. The scenario carries the same
+ * logic as its own exported `addressInPool`; the verdict holds a
+ * copy so a changed import does not silently relax the rule. Pure.
+ */
+function addressInPoolS11(addr, pool) {
+  if (typeof addr !== 'string' || typeof pool !== 'string') return false;
+  const slash = pool.indexOf('/');
+  if (slash < 0) return false;
+  const poolAddr = pool.slice(0, slash);
+  const prefixLen = Number(pool.slice(slash + 1));
+  if (!Number.isInteger(prefixLen) || prefixLen < 0 || prefixLen > 128) return false;
+  let bytesA;
+  let bytesB;
+  try {
+    bytesA = expandIpv6Local(addr);
+    bytesB = expandIpv6Local(poolAddr);
+  } catch {
+    return false;
+  }
+  if (bytesA.length !== 16 || bytesB.length !== 16) return false;
+  const fullBytes = Math.floor(prefixLen / 8);
+  for (let i = 0; i < fullBytes; i += 1) {
+    if (bytesA[i] !== bytesB[i]) return false;
+  }
+  const rem = prefixLen - fullBytes * 8;
+  if (rem > 0) {
+    const mask = (0xff << (8 - rem)) & 0xff;
+    if ((bytesA[fullBytes] & mask) !== (bytesB[fullBytes] & mask)) return false;
+  }
+  return true;
+}
+
+function expandIpv6Local(text) {
+  if (typeof text !== 'string' || text.length === 0) throw new Error('empty');
+  if (text.includes('.')) throw new Error('v4-mapped not supported here');
+  const parts = text.split('::');
+  if (parts.length > 2) throw new Error('more than one ::');
+  const leftText = parts[0] ?? '';
+  const rightText = parts.length === 2 ? parts[1] : null;
+  const left = leftText === '' ? [] : leftText.split(':');
+  const right = rightText === null ? null : (rightText === '' ? [] : rightText.split(':'));
+  const groups = [];
+  if (right === null) {
+    for (const g of left) groups.push(parseGroupLocal(g));
+    if (groups.length !== 8) throw new Error(`expected 8 groups, got ${groups.length}`);
+  } else {
+    const leftGroups = left.map(parseGroupLocal);
+    const rightGroups = right.map(parseGroupLocal);
+    const filled = 8 - leftGroups.length - rightGroups.length;
+    if (filled < 0) throw new Error('too many groups for ::');
+    for (const g of leftGroups) groups.push(g);
+    for (let i = 0; i < filled; i += 1) groups.push(0);
+    for (const g of rightGroups) groups.push(g);
+  }
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 8; i += 1) {
+    out[i * 2] = (groups[i] >> 8) & 0xff;
+    out[i * 2 + 1] = groups[i] & 0xff;
+  }
+  return out;
+}
+
+function parseGroupLocal(text) {
+  if (text.length === 0 || text.length > 4) throw new Error(`group "${text}"`);
+  if (!/^[0-9a-fA-F]+$/.test(text)) throw new Error(`group "${text}"`);
+  return parseInt(text, 16);
+}

@@ -596,6 +596,9 @@ importers:
       libp2p:
         specifier: 3.5.1
         version: 3.5.1(patch_hash=5974d3c921210c10d201afd55d6a4c8b138cc5dfe64e5d69842813f211e0eb60)
+      node-datachannel:
+        specifier: 0.33.6
+        version: 0.33.6(patch_hash=651c46f41bff09e897e192b8cec1092c43073552e2621dc0f8942bd03e7eaffc)
     devDependencies:
       '@peculiar/x509':
         specifier: ^2.2.0
