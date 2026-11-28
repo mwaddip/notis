@@ -84,7 +84,7 @@ describe('MESH_INTERFACE → Transports — a libp2p host with two WebRTC-direct
   // MESH_INTERFACE → "libp2p is pinned." — "@libp2p/webrtc, …
   // whose WebRTC-direct listener ties each inbound connection to the
   // UDP port its request arrived on".
-  it.fails(
+  it(
     'a client pings each of a server\'s IPv4 and IPv6 WebRTC-direct listeners (IPv6 then IPv4)',
     async () => {
       server = await makeServer();
