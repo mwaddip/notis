@@ -133,15 +133,13 @@ function userWrap(ns, env, binary = NODE_ABS) {
 // `--init-groups` reads the user's supplementary groups;
 // `--inh-caps=+net_admin` makes the cap inheritable; and
 // `--ambient-caps=+net_admin` adds it to the ambient set — the kernel
-// path that keeps a cap across `execve` for a non-root uid (ambient
-// implies permitted and inheritable at execve under the kernel's
-// cap_bprm_creds_from_file path, so a separate `--keep-caps` /
-// SECBIT_KEEP_CAPS is not needed; util-linux 2.39.3 refuses
-// `--keep-caps` as unrecognised, so it stays out). `setpriv` starts
-// as root (the outer `sudo ip netns exec` already is), and the inner
-// `env` + `node` see `cap_net_admin` in permitted + inheritable +
-// ambient (`CapInh=CapPrm=CapEff=CapAmb=0x1000`, measured by hand).
-// The child's own `socat`/`ip` spawns inherit it unchanged.
+// path that implies permitted and inheritable at execve under
+// `cap_bprm_creds_from_file`, so the cap survives the uid change
+// without a separate SECBIT_KEEP_CAPS flag. `setpriv` starts as root
+// (the outer `sudo ip netns exec` already is), and the inner `env` +
+// `node` see `cap_net_admin` in permitted + inheritable + ambient
+// (`CapInh=CapPrm=CapEff=CapAmb=0x1000`, measured by hand). The
+// child's own `socat`/`ip` spawns inherit it unchanged.
 function capsWrap(ns, env, cap, binary = NODE_ABS) {
   return [
     'sudo', 'ip', 'netns', 'exec', ns,
