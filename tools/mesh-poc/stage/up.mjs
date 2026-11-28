@@ -128,13 +128,20 @@ function userWrap(ns, env, binary = NODE_ABS) {
 // operator turns it on" — a Notis node run with `FIPS_IPV6=on` needs
 // `CAP_NET_ADMIN` ambient so `ip` and `socat` the driver spawns inherit
 // it across execve. `setpriv` carries the capability across the uid
-// change: `--inh-caps=+net_admin` makes the cap inheritable, and
+// change: `--reuid=<user>` and `--regid=<user>` drop to the invoking
+// user (setpriv accepts username strings in util-linux ≥ 2.37);
+// `--init-groups` reads the user's supplementary groups;
+// `--inh-caps=+net_admin` makes the cap inheritable; and
 // `--ambient-caps=+net_admin` adds it to the ambient set — the kernel
-// path that keeps a cap across `execve` for a non-root uid. `setpriv`
-// starts as root (the outer `sudo ip netns exec` already is), reads the
-// invoking user's uid/gid, and the inner `env` + `node` see
-// `cap_net_admin` in permitted+inheritable+ambient. The child's own
-// `socat`/`ip` spawns inherit it unchanged.
+// path that keeps a cap across `execve` for a non-root uid (ambient
+// implies permitted and inheritable at execve under the kernel's
+// cap_bprm_creds_from_file path, so a separate `--keep-caps` /
+// SECBIT_KEEP_CAPS is not needed; util-linux 2.39.3 refuses
+// `--keep-caps` as unrecognised, so it stays out). `setpriv` starts
+// as root (the outer `sudo ip netns exec` already is), and the inner
+// `env` + `node` see `cap_net_admin` in permitted + inheritable +
+// ambient (`CapInh=CapPrm=CapEff=CapAmb=0x1000`, measured by hand).
+// The child's own `socat`/`ip` spawns inherit it unchanged.
 function capsWrap(ns, env, cap, binary = NODE_ABS) {
   return [
     'sudo', 'ip', 'netns', 'exec', ns,
@@ -144,7 +151,6 @@ function capsWrap(ns, env, cap, binary = NODE_ABS) {
     '--init-groups',
     `--inh-caps=+${cap}`,
     `--ambient-caps=+${cap}`,
-    '--keep-caps',
     '--',
     'env', ...userEnv(env),
     binary,
