@@ -1452,17 +1452,15 @@ from the `FipsNode`'s `peer` events. The transport is built in the node's own mo
 reaches `./browser`, and the transport holds Node's `dgram`. `assertMeshConfig` refuses an empty list, a list past
 `FIPS_PUBLIC_PEERS_MAX`, a bad npub and a port outside 1–65535 with `MeshConfigError`.
 
-> ⚠ **AHEAD OF CODE (2026-11-28).** `MeshConfig` has no `fipsIpv6`: the lead below leads `@dagsocial/net`'s
-> `fips-ipv6.ts`, `fips-ipv6-host.ts`, `fips-stack.ts` and `node.ts` (AU1 unit 2).
-
 **A mesh node with `fipsIpv6` is an IPv6 host on the mesh** (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the
 mesh when its operator turns it on"`): `MeshConfig.fipsIpv6` — `true` with the setting on — has `start` build a
 `FipsIpv6Host` from the node's FIPS key and start it before `createLibp2p`. Started, the listen addresses gain
 `/ip6/<mesh address>/udp/<FIPS_IPV6_WEBRTC_PORT>/webrtc-direct`, which no announced address carries, and the stack,
 handed the host as it is handed the UDP transport, attaches it to its `FipsNode` once the node starts and stops it in
-its own `stop`; a host that does not start leaves the node as it is with the setting off. The host is built in the
-node's own module: it holds Node's `dgram` and `child_process`. `meshAddressOf(publicKey)` answers a key's mesh address;
-it, `FipsIpv6Host` and the `FIPS_IPV6_*` constants are `net`'s exports, not `./browser`'s.
+its own `stop`; a host that does not start leaves the node as it is with the setting off, and a throw after the host
+started stops it before the throw leaves `start`. The host is built in the node's own module: it holds Node's `dgram`
+and `child_process`. `meshAddressOf(publicKey)` answers a key's mesh address and `meshAddressText(address)` its text;
+they, `FipsIpv6Host` and the `FIPS_IPV6_*` constants are `net`'s exports, not `./browser`'s.
 
 - `createFipsStack({ identity, forwarding, network, dial, linkOutbound, maxConnections? })` answers the `FipsStack` —
   `{ identity, link, endpoint, transport, attach(libp2p), stop() }`; with `linkOutbound` it opens a link over each

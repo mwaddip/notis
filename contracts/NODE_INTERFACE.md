@@ -5813,9 +5813,6 @@ its actual reach.
 | `FIPS_UDP_LISTEN` | `operational` | `""` | `<ip>:<port>` or `[<ip6>]:<port>` the node accepts public FIPS links on (`MESH_INTERFACE → FIPS → "A node may accept public links"`); unset, it links with no address it did not dial; refused unless `FIPS_PUBLIC=on` |
 | `FIPS_IPV6` | `operational` | `off` | `on` or `off`; `on` makes the mesh node an IPv6 host at its mesh address (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its operator turns it on"`); refused without `MESH_ROLE` and on any platform but Linux; apart from `FIPS_PUBLIC` |
 
-> ⚠ **AHEAD OF CODE (2026-11-28).** The node reads no `FIPS_IPV6`: the row above leads `packages/node/src/config.ts`
-> (AU1 unit 2).
-
 **The key file is named for the store.** Nodes whose stores share a directory — a mesh of test nodes, `node-1.db`
 beside `node-2.db` — hold a key each with no setting of their own, and a wipe that removes the store's files,
 `dagsocial.db*`, leaves its key.
@@ -5899,9 +5896,6 @@ its directory.
 **A package build runs the node it built.** Each build starts the tree's `dist/node.js` once, on devnet with a fresh
 store and no seeds — under the build host's Node, the Windows build under the `node.exe` it carries — and fails
 unless the node answers `GET /blocks/current`.
-
-> ⚠ **AHEAD OF CODE (2026-11-28).** The `.deb` depends on `nodejs (>= 24)` alone: its `socat`, here and in the lead
-> after this one, leads `scripts/build-deb.sh` (AU1 unit 2).
 
 **The `.deb` and the tarball run the system's Node; the Windows installer carries its own.** The `.deb` depends on
 `nodejs (>= 24)` and `socat`; the tarball's `run.sh` and `run-miner.sh` run the `node` on the `PATH`, and stop with one line

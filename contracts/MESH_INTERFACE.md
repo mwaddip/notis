@@ -63,9 +63,6 @@ declaring it at that version for its case, and its patch names the one version t
 resolves another fails on the unused patch. A pin that moves carries its patch to the new version, the cases deciding
 that it still applies and still holds.
 
-> ⚠ **AHEAD OF CODE (2026-11-28).** `@libp2p/webrtc`'s patch carries the renewal timer alone: its listener-port hunk
-> above leads `patches/@libp2p__webrtc@7.0.2.patch` (AU1 unit 2).
-
 ## Identity
 
 **One key, two spellings.** A mesh node's identity is an Ed25519 key in the form a Notis identity takes
@@ -415,10 +412,6 @@ accepting a link from any npub (measured 2026-11-26: all seven linked from one n
 | `test-es01` | `npub17lpmzulpc98d8ff727k6e98atxn3phzupzsqqwe54ytduym747ws4tw5zm` | `test-es01.fips.network:2121` |
 | `test-uk01` | `npub1u0z26dc4qeneu5rvwvmpfhtwh3522ed6rlgxr9jarrfnjrc6ew4qxjysrs` | `test-uk01.fips.network:2121` |
 
-> ⚠ **AHEAD OF CODE (2026-11-28).** No node answers at its mesh address: the eight leads below, from "A node is an IPv6
-> host on the mesh when its operator turns it on" to "A failed IPv6 host never stops the node", lead the code —
-> `@dagsocial/net`'s IPv6 adapter and its TUN driver, the node's `FIPS_IPV6` and the `.deb`'s `socat` (AU1 unit 2).
-
 **A node is an IPv6 host on the mesh when its operator turns it on.** With `FIPS_IPV6=on` (`NODE_INTERFACE →
 Configuration`) a mesh node answers at its mesh address: `fd` followed by the first 15 bytes of its FIPS node address —
 SHA-256 of its x-only key, cut to 16 bytes — the address the original FIPS daemon derives for the same key and answers
@@ -434,7 +427,8 @@ source from the sender's key, the destination from the receiver's. The node carr
 it stands.
 
 **The node answers; it opens nothing.** It learns which key holds a mesh address from the authenticated sender of each
-datagram on `FIPS_IPV6_PORT`, at most `FIPS_IPV6_CACHE_MAX` of them, the least recently heard leaving first, and sends a
+datagram on `FIPS_IPV6_PORT` the filter admits (→ "From the mesh, the node's kernel sees only what the node serves
+there"), at most `FIPS_IPV6_CACHE_MAX` of them, the least recently heard leaving first, and sends a
 packet only to an address it learned so: a packet its own kernel sends to any other is answered to the kernel with
 ICMPv6 Destination Unreachable, code 3. The node makes no `.fips` lookup of its own.
 
@@ -460,9 +454,6 @@ device and its address kept; stopping the node deletes the device. **`socat` end
 holds the device or a socket the node passed it (libjuice opens its sockets without close-on-exec, so a `socat` started
 after libp2p inherits them; measured 2026-11-28). The node needs `CAP_NET_ADMIN`, `socat` and util-linux's `setpriv`
 (`NODE_INTERFACE → The packaged node`).
-
-> ⚠ **AHEAD OF CODE (2026-11-28).** The node spawns `socat` directly: "`socat` ends with the node" above leads
-> `fips-ipv6-host.ts` (AU1 unit 2).
 
 **The node listens for WebRTC-direct at its mesh address and announces it nowhere.** It listens at
 `[<mesh address>]:FIPS_IPV6_WEBRTC_PORT` with the certificate it uses at its other WebRTC-direct addresses; identify, the
@@ -821,9 +812,6 @@ one behind a symmetric NAT, a browser behind NAT, a node on the browser's own ne
 nodes — each host one devnet `@dagsocial/node` run with a mesh role, a hostile host's lie outside the node it runs.
 The mesh holds when every step of the eleven scenarios passes on what it measured; a step that did not run reads
 `skipped`, never a pass.
-
-> ⚠ **AHEAD OF CODE (2026-11-28).** The stage runs ten scenarios: scenario 11 below leads the stage's
-> `s11-through-a-gateway` and its gateway hosts (AU1 unit 2).
 
 1. **No name, no hosted page.** The client reads a node's API by key from its first-contact nodes alone, over WebRTC-direct, with the
    browser's own resolver set to resolve no name at all; the mesh's answers equal the node's direct HTTP answers byte
