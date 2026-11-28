@@ -47,12 +47,12 @@ import { fileURLToPath } from 'node:url';
 
 // MESH_INTERFACE → Acceptance — the state wait bound. Pub1's first dial
 // may fail while the gateway's daemon makes its session to pub1 (the
-// daemon's session set-up drops first packets), and the client retries
-// on its own `RETRY_BASE_MS` + jitter cadence. Bound: three whole
-// checks + four retries' whole upper bound (5 + 10 + 20 + 40 s) +
-// 30 s for the daemon's session + the first dial. 180 s is the outer
-// bound the scenario passes to `execIn`; the client runs within it
-// and reads a shorter one here.
+// first packet can be lost while the daemon sets up its session), and
+// the client retries on its own `RETRY_BASE_MS` + jitter cadence.
+// Bound: three whole checks + four retries' whole upper bound
+// (5 + 10 + 20 + 40 s) + 30 s for the daemon's session + the first
+// dial. 180 s is the outer bound the scenario passes to `execIn`; the
+// client runs within it and reads a shorter one here.
 const STATE_WAIT_MS = 150_000;
 const POLL_MS = 500;
 

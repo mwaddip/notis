@@ -278,7 +278,7 @@
       }
     },
     "gateway": {
-      "_comment": "The v0.5.3 FIPS daemon beside fips-gateway, two hosts in one namespace on the internet bridge. The daemon runs TUN + DNS + UDP on the internet address, dialling the stranger as a static peer so pub1 is reached through stranger → pub1. fips-gateway exposes a pool at the LAN side and answers <npub>.fips on the LAN DNS; the LAN veth is 2001:db8:1::1/64, documentation space (RFC 3849), outside fd00::/8 and the pool. The pool is fd01::/112 (v0.5.3's default). Both run as root (TUN, nftables). MESH_INTERFACE → Acceptance → \"Through a gateway\".",
+      "_comment": "The v0.5.3 FIPS daemon beside fips-gateway, two hosts in one namespace on the internet bridge. The daemon runs TUN + DNS + UDP on the internet address, dialling the stranger as a static peer so pub1 is reached through stranger → pub1. fips-gateway exposes a pool at the LAN side and answers <npub>.fips on the LAN DNS; the LAN veth is 2001:db8:1::1/64, documentation space (RFC 3849), outside fd00::/8 and the pool. The pool is fd01::/112, the example v0.5.3's documentation uses — `gateway.pool` is required in `fips.yaml`, no default. Both run as root (TUN, nftables). MESH_INTERFACE → Acceptance → \"Through a gateway\".",
       "role": "gateway",
       "nat": "none",
       "addr": "11.100.0.38",
