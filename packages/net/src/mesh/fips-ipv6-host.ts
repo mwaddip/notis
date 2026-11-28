@@ -22,6 +22,8 @@ import dgram from 'node:dgram';
 import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 
+import { hexToBytes } from '@dagsocial/types';
+
 import {
   FIPS_IPV6_CACHE_MAX,
   FIPS_IPV6_DEVICE,
@@ -404,6 +406,11 @@ export class FipsIpv6Host {
 
   private scheduleNextRetry(): void {
     if (this.stopped) return;
+    // A failed respawn (port reservation refused, `socat` ENOENT or any
+    // other error before `spawn`) counts toward `exitsInARow` the same
+    // way an exit does, so a persistent cause reaches `RETRY_CAP_MS`
+    // instead of hammering at `RETRY_BASE_MS`'s draw.
+    this.exitsInARow += 1;
     const wait = retryIntervalMs(this.exitsInARow, RETRY_BASE_MS, RETRY_CAP_MS, this.random);
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
@@ -498,17 +505,6 @@ function bindLoopbackEphemeral(socket: dgram.Socket): Promise<void> {
       resolve();
     });
   });
-}
-
-function hexToBytes(hex: string): Uint8Array {
-  if (hex.length % 2 !== 0) throw new Error('odd-length hex');
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    const n = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    if (!Number.isFinite(n)) throw new Error('bad hex');
-    out[i] = n;
-  }
-  return out;
 }
 
 async function defaultRun(cmd: string, args: readonly string[]): Promise<void> {

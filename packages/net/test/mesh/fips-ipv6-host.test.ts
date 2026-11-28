@@ -9,6 +9,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import dgram from 'node:dgram';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import {
   FIPS_IPV6_DEVICE,
   FIPS_IPV6_MTU,
@@ -20,6 +22,8 @@ import {
 // The default device name the driver picks when no device is passed.
 void FIPS_IPV6_DEVICE;
 import { FipsIpv6Host, type FipsIpv6NodeLike } from '../../src/mesh/fips-ipv6-host.js';
+
+const execFileAsync = promisify(execFile);
 import {
   compressIpv6,
   decompressIpv6,
@@ -869,6 +873,88 @@ describe('MESH_INTERFACE → FIPS: socat restart and the node socket', () => {
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
   it(
+    'two failed respawns in a row — the second wait is drawn from the doubled range',
+    async () => {
+      const fakeRun = makeFakeRun();
+      // A fake that answers the first call with a spawnable child and
+      // every later call with a child that emits `error` ENOENT before
+      // `spawn`.
+      const calls: FakeSpawn['calls'] = [];
+      let callN = 0;
+      const fakeSpawn: FakeSpawn = {
+        calls,
+        spawn: (cmd, args) => {
+          const child = makeFakeChild(callN);
+          calls.push({ cmd, args, child });
+          const thisCall = callN;
+          callN += 1;
+          if (thisCall === 0) {
+            // First respawn: successful, the test emits `spawn`.
+            return child;
+          }
+          // Later respawns: ENOENT before `spawn`.
+          setImmediate(() => {
+            const e = new Error('spawn socat ENOENT') as NodeJS.ErrnoException;
+            e.code = 'ENOENT';
+            child.emit('error', e);
+          });
+          return child;
+        },
+      };
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device: TEST_DEVICE,
+        run: fakeRun.run,
+        spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
+        log: () => {},
+        random: () => 0,
+      });
+      const drainIo = async (): Promise<void> => {
+        for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      };
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+      });
+      try {
+        const startP = host.start();
+        await drainIo();
+        expect(fakeSpawn.calls.length).toBe(1);
+        const first = fakeSpawn.calls[0]!;
+        SPAWNED_CHILDREN.push(first.child);
+        first.child.emit('spawn');
+        expect(await startP).toBe(true);
+
+        // The first socat exits — exitsInARow = 1, wait drawn as 2500.
+        first.child.exitQueued = true;
+        first.child.emit('exit', 1, null);
+        await vi.advanceTimersByTimeAsync(2500);
+        await drainIo();
+        expect(fakeSpawn.calls.length).toBe(2);
+
+        // The second respawn's ENOENT bumps exitsInARow to 2; the next
+        // wait is drawn from the doubled range, 5000 ms with random = 0.
+        await vi.advanceTimersByTimeAsync(4999);
+        await drainIo();
+        expect(fakeSpawn.calls.length).toBe(2);
+        await vi.advanceTimersByTimeAsync(1);
+        await drainIo();
+        expect(fakeSpawn.calls.length).toBe(3);
+      } finally {
+        vi.useRealTimers();
+        // Mark later children exited so teardown does not emit on an
+        // already-torn-down host.
+        for (const c of fakeSpawn.calls) {
+          if (!c.child.exitQueued) {
+            c.child.exitQueued = true;
+          }
+        }
+        await host.stop();
+      }
+    },
+  );
+
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  it(
     'the node socket survives socat being gone — the device closed, a port 256 datagram arrives, nothing throws and no error escapes',
     async () => {
       const fakeRun = makeFakeRun();
@@ -968,13 +1054,66 @@ describe('MESH_INTERFACE → FIPS: stop', () => {
 });
 
 describe('MESH_INTERFACE → FIPS: the TUN device really carries packets', () => {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  let socatOnPath = false;
+  try {
+    execFileSync('sh', ['-c', 'command -v socat'], { stdio: 'ignore' });
+    socatOnPath = true;
+  } catch {
+    socatOnPath = false;
+  }
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  const socatOnPath = false;
-  it.skipIf(process.getuid === undefined || process.getuid() !== 0 || !socatOnPath)(
-    'ping -6 into an fd00::/8 address other than the own answers with Destination Unreachable, and stop leaves no device (root only)',
+  it.skipIf(uid === undefined || uid !== 0 || !socatOnPath)(
+    'ping -6 into an fd00::/8 address other than the own answers with Destination Unreachable, and stop leaves no device (runs only as root with socat on PATH)',
     async () => {
-      // Root-only — main runs this with real `ip` and `socat`.
-      expect.fail('runs only as root with socat on PATH');
+      // Loopback up in a fresh network namespace — the only setup the
+      // case does, and ignored where `lo` is already up.
+      try {
+        execFileSync('ip', ['link', 'set', 'lo', 'up']);
+      } catch { /* already up, or no permission in this run */ }
+
+      // A device name of its own, ≤ 15 characters, so it never meets a
+      // live `notis0`.
+      const device = `notist${process.pid % 1000}`;
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device,
+        log: () => {},
+      });
+      const started = await host.start();
+      expect(started).toBe(true);
+
+      // A `fd00::/8` address that is not the host's own.
+      const target = 'fdee::1';
+      let pingStatus: number | null = null;
+      let pingOutput = '';
+      try {
+        const { stdout, stderr } = await execFileAsync('ping', [
+          '-6',
+          '-c1',
+          '-W2',
+          target,
+        ]);
+        pingOutput = (stdout ?? '') + '\n' + (stderr ?? '');
+        pingStatus = 0;
+      } catch (err) {
+        const e = err as { stdout?: string; stderr?: string; code?: number };
+        pingOutput = (e.stdout ?? '') + '\n' + (e.stderr ?? '');
+        pingStatus = typeof e.code === 'number' ? e.code : null;
+      }
+      expect(pingStatus, pingOutput).not.toBe(0);
+      expect(pingOutput).toContain('Destination unreachable');
+
+      await host.stop();
+
+      // `ip link show <device>` fails: the device is gone.
+      let linkShowFailed = false;
+      try {
+        execFileSync('ip', ['link', 'show', device], { stdio: 'pipe' });
+      } catch {
+        linkShowFailed = true;
+      }
+      expect(linkShowFailed).toBe(true);
     },
   );
 });
