@@ -5811,6 +5811,10 @@ its actual reach.
 | `FIPS_PUBLIC` | `operational` | `off` | `on` or `off`; `on` links the mesh node to the public FIPS mesh (`MESH_INTERFACE → FIPS → "A node peers with the public FIPS mesh when its operator turns it on"`); refused without `MESH_ROLE` |
 | `FIPS_PUBLIC_PEERS` | `operational` | the built-in list (`MESH_INTERFACE → FIPS → "The built-in list is the public test nodes"`) | Comma-separated `<npub>@<host>[:<port>]`, the port `FIPS_UDP_DEFAULT_PORT` where none is named and a bracketed IPv6 host as `MESH_STUN` reads one; replaces the built-in list; at most `FIPS_PUBLIC_PEERS_MAX` entries; refused unless `FIPS_PUBLIC=on` |
 | `FIPS_UDP_LISTEN` | `operational` | `""` | `<ip>:<port>` or `[<ip6>]:<port>` the node accepts public FIPS links on (`MESH_INTERFACE → FIPS → "A node may accept public links"`); unset, it links with no address it did not dial; refused unless `FIPS_PUBLIC=on` |
+| `FIPS_IPV6` | `operational` | `off` | `on` or `off`; `on` makes the mesh node an IPv6 host at its mesh address (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its operator turns it on"`); refused without `MESH_ROLE` and on any platform but Linux; apart from `FIPS_PUBLIC` |
+
+> ⚠ **AHEAD OF CODE (2026-11-28).** The node reads no `FIPS_IPV6`: the row above leads `packages/node/src/config.ts`
+> (AU1 unit 2).
 
 **The key file is named for the store.** Nodes whose stores share a directory — a mesh of test nodes, `node-1.db`
 beside `node-2.db` — hold a key each with no setting of their own, and a wipe that removes the store's files,
@@ -5896,11 +5900,21 @@ its directory.
 store and no seeds — under the build host's Node, the Windows build under the `node.exe` it carries — and fails
 unless the node answers `GET /blocks/current`.
 
+> ⚠ **AHEAD OF CODE (2026-11-28).** The `.deb` depends on `nodejs (>= 24)` alone: its `socat`, here and in the lead
+> after this one, leads `scripts/build-deb.sh` (AU1 unit 2).
+
 **The `.deb` and the tarball run the system's Node; the Windows installer carries its own.** The `.deb` depends on
-`nodejs (>= 24)`; the tarball's `run.sh` and `run-miner.sh` run the `node` on the `PATH`, and stop with one line
+`nodejs (>= 24)` and `socat`; the tarball's `run.sh` and `run-miner.sh` run the `node` on the `PATH`, and stop with one line
 naming its version where it is older than 24. The Windows installer carries `node.exe`:
 `scripts/windows/build-bundle.ps1` downloads the build host's Node version from `https://nodejs.org/dist/` over HTTPS
 and checks no checksum — the official source is trusted as served.
+
+**The IPv6 host runs `socat` and `ip`, and needs `CAP_NET_ADMIN`.** `FIPS_IPV6=on` (`MESH_INTERFACE → FIPS → "A node is
+an IPv6 host on the mesh when its operator turns it on"`) has the node make a TUN device with iproute2's `ip`, which
+every Debian install carries, and run `socat` on it; the root unit holds the capability (→ "The packaged services run
+as root, unsandboxed, by choice"). The tarball names neither — its node, with the setting on and no `socat`, runs
+without the IPv6 host (`MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"`) — and the Windows installer
+carries neither, the setting refused there.
 
 **The Linux packages are built for x64 and for arm64, each on a machine of its own architecture.** The release workflow,
 `.github/workflows/release.yml`, builds the tarball and the `.deb` once on an x64 Linux runner and once on an arm64 one;
