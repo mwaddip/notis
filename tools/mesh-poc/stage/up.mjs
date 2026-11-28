@@ -1055,7 +1055,35 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
     fipsBin, '-c', gatewayYamlPath,
   ];
   log.spawn(daemonArgv, { description: 'fips:gateway-daemon', logPath: logPathFor('fips:gateway-daemon') });
+  // Wait for the daemon to answer its control socket AND for the TUN
+  // device `fips0` to exist in the gateway's namespace. The release's
+  // own `fips-gateway.service` runs an `ExecStartPre` that polls for
+  // `fips0` for up to 30 s, because `fips-gateway` refuses to start
+  // without it ("fips0 interface not found — is the FIPS daemon
+  // running?"). The stage does the same check here, so the ordering
+  // is daemon → (fipsctl answers, `fips0` exists) → `fips-gateway`.
   recordWait(`fips:gateway-daemon answers fipsctl -s ${gatewayDaemonSock} show status`);
+  recordWait(`gateway namespace holds the TUN device fips0 (ip -n ${gatewayNs} link show fips0)`);
+  if (!dryRun) {
+    await waitWithTail(
+      'fips:gateway-daemon control socket',
+      () => {
+        execIn(gatewayNs, [fipsctlBin, '-s', gatewayDaemonSock, 'show', 'status'], { timeoutMs: 8_000 });
+        return true;
+      },
+      logPathFor('fips:gateway-daemon'),
+      { timeoutMs: 30_000, pollMs: 1_000 },
+    );
+    await waitWithTail(
+      `gateway namespace holds fips0`,
+      () => {
+        execFileSync('sudo', ['ip', '-n', gatewayNs, 'link', 'show', 'fips0'], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000 });
+        return true;
+      },
+      logPathFor('fips:gateway-daemon'),
+      { timeoutMs: 30_000, pollMs: 1_000 },
+    );
+  }
 
   const gatewayArgv = [
     'sudo', 'ip', 'netns', 'exec', gatewayNs,

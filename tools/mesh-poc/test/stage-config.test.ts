@@ -1258,6 +1258,29 @@ describe('stage up --dry-run', () => {
     // only names what up itself recorded.
     expect(stdout, 'teardown report').toMatch(/\[teardown complete\]/);
   }, 30_000);
+
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — `fips-gateway`
+  // refuses to start without `fips0`: v0.5.3 reads the TUN device and
+  // errors `fips0 interface not found — is the FIPS daemon running?`
+  // The release's own `fips-gateway.service` runs an `ExecStartPre`
+  // waiter for up to 30 s for exactly that; the stage does the same
+  // check through `waitWithTail`, so the plan's order is daemon spawn
+  // → (control socket, fips0) waits → `fips-gateway` spawn.
+  it('the gateway daemon\'s control-socket and fips0 waits come between the daemon spawn and fips-gateway\'s', () => {
+    runDryOnce();
+    const daemonSpawnIdx = out.search(/\[spawn:fips:gateway-daemon\]/);
+    const fipsctlWaitIdx = out.search(/\[wait\] fips:gateway-daemon answers fipsctl/);
+    const fips0WaitIdx = out.search(/\[wait\] gateway namespace holds the TUN device fips0/);
+    const gatewaySpawnIdx = out.search(/\[spawn:fips:gateway\] /);
+    expect(daemonSpawnIdx, 'daemon spawn is recorded').toBeGreaterThan(-1);
+    expect(fipsctlWaitIdx, 'fipsctl wait is recorded').toBeGreaterThan(-1);
+    expect(fips0WaitIdx, 'fips0 wait is recorded').toBeGreaterThan(-1);
+    expect(gatewaySpawnIdx, 'fips-gateway spawn is recorded').toBeGreaterThan(-1);
+    expect(fipsctlWaitIdx, 'control-socket wait comes after the daemon spawn').toBeGreaterThan(daemonSpawnIdx);
+    expect(fips0WaitIdx, 'fips0 wait comes after the daemon spawn').toBeGreaterThan(daemonSpawnIdx);
+    expect(gatewaySpawnIdx, 'fips-gateway spawn comes after the fipsctl wait').toBeGreaterThan(fipsctlWaitIdx);
+    expect(gatewaySpawnIdx, 'fips-gateway spawn comes after the fips0 wait').toBeGreaterThan(fips0WaitIdx);
+  }, 30_000);
 });
 
 // MESH_INTERFACE → Acceptance — "each host one devnet `@dagsocial/node` run
