@@ -32,7 +32,7 @@ import { renderGatewayYaml, renderStrangerYaml } from './lib/gateway-yaml.mjs';
 import { buildPageConfig, buildIdentitiesOut, peerIdStringOf } from './lib/config.mjs';
 import { generateStageCerts } from './lib/pebble-certs.mjs';
 import { buildPebbleConfig } from './lib/pebble-config.mjs';
-import { descendantPids, restartFromEntry, stopTree } from './lib/measure.mjs';
+import { descendantPids, restartFromEntry, signalPid, stopTree } from './lib/measure.mjs';
 import {
   partnerOf,
   pairBootstrapAddr,
@@ -466,12 +466,34 @@ function teardown(cause) {
     process.stdout.write(termLine + '\n');
     process.stdout.write(killLine + '\n');
     if (!dryRun) {
-      for (const pid of tree) { try { process.kill(pid, 'SIGCONT'); } catch { /* already gone */ } }
-      for (const pid of tree) { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
+      // `signalPid` (measure.mjs) falls back to `sudo kill -<sig> <pid>`
+      // on EPERM, so a root-owned wrapper reaches the signal. `up.mjs`'s
+      // own `process.kill` would EPERM-fail silently on the gateway's
+      // root-run daemon and `fips-gateway` and leave them standing
+      // after a failed `stage:up`. A sudo-kill error is surfaced in
+      // `reason` so the teardown log names what the fallback could
+      // not reach.
+      for (const pid of tree) {
+        const r = signalPid(pid, 'SIGCONT');
+        if (!r.sent && r.reason !== 'ESRCH') {
+          process.stderr.write(`teardown: SIGCONT ${pid} (${entry.description}): ${r.reason}\n`);
+        }
+      }
+      for (const pid of tree) {
+        const r = signalPid(pid, 'SIGTERM');
+        if (!r.sent && r.reason !== 'ESRCH') {
+          process.stderr.write(`teardown: SIGTERM ${pid} (${entry.description}): ${r.reason}\n`);
+        }
+      }
       // Teardown runs on `up`'s error path; it does not wait on
       // children — `down` is the gate that polls. Deepest-first
       // SIGKILL is sent at once so no descendant survives.
-      for (const pid of deepestFirst) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+      for (const pid of deepestFirst) {
+        const r = signalPid(pid, 'SIGKILL');
+        if (!r.sent && r.reason !== 'ESRCH') {
+          process.stderr.write(`teardown: SIGKILL ${pid} (${entry.description}): ${r.reason}\n`);
+        }
+      }
     }
   }
   // 2) Delete every namespace up created, in reverse order.
