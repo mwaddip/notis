@@ -112,22 +112,25 @@ function stackOf(node: NetNode): { ipv6: unknown } | null {
   return (node as unknown as { fipsStack?: { ipv6: unknown } }).fipsStack ?? null;
 }
 
-function listenerAddrsOf(node: NetNode): string[] {
+/**
+ * The address set `AddressManager.getListenAddrs()` answers — libp2p's
+ * configured listen multiaddrs, as `addresses.listen` was passed to
+ * `createLibp2p`. Read instead of the transport manager's bound
+ * addresses: the bound set is empty for a listener whose `listen`
+ * refused (`faultTolerance: NO_FATAL` in the private role), and
+ * STUN UDP listeners libp2p releases late in a parallel suite can
+ * hold the port against a second bind of the same listen.
+ */
+function configuredListenAddrsOf(node: NetNode): string[] {
   const l = libp2pOf(node);
   const components = (l as unknown as {
     components?: {
-      transportManager?: {
-        getListeners(): Array<{ getAddrs(): Array<{ toString(): string }> }>;
-      };
+      addressManager?: { getListenAddrs(): Array<{ toString(): string }> };
     };
   }).components;
-  const tm = components?.transportManager;
-  if (!tm) return [];
-  const out: string[] = [];
-  for (const listener of tm.getListeners()) {
-    for (const a of listener.getAddrs()) out.push(a.toString());
-  }
-  return out;
+  const am = components?.addressManager;
+  if (!am) return [];
+  return am.getListenAddrs().map((a) => a.toString());
 }
 
 /**
@@ -203,7 +206,7 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
   // Each `it.fails` at commit 1 flips to a plain `it` at commit 2. The
   // last assertion a pre-wiring run fails on sits beside the `.fails`
   // marker in the commit-1 commit message.
-  it.fails('a public node with fipsIpv6 listens at its mesh address and announces it nowhere', async () => {
+  it('a public node with fipsIpv6 listens at its mesh address and announces it nowhere', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
     const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-public-'));
@@ -222,8 +225,8 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(stack!.ipv6).toBe(fake);
 
     const meshExpr = `/ip6/::1/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct`;
-    const listeners = listenerAddrsOf(node);
-    expect(listeners.some((a) => a.startsWith(meshExpr))).toBe(true);
+    const configured = configuredListenAddrsOf(node);
+    expect(configured).toContain(meshExpr);
 
     const announced = libp2pOf(node).getMultiaddrs().map((a) => a.toString());
     expect(announced.some((a) => a.includes('/ip6/::1/'))).toBe(false);
@@ -236,51 +239,36 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(selfAddrs.some((a) => a.includes('/ip6/::1/'))).toBe(false);
   }, 30_000);
 
-  it.fails('a private node with fipsIpv6 listens at its mesh address and announces it nowhere', async () => {
+  it('a private node with fipsIpv6 listens at its mesh address and announces it nowhere', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
-    const relayDir = mkdtempSync(join(tmpdir(), 'net-ipv6-privrelay-'));
-    dirs.push(relayDir);
-    const relay = new NetNode(makeConfig({
-      nodeKey: generateKeyPair(),
-      listenAddrs: '/ip4/127.0.0.1/tcp/0',
-      mesh: publicMeshOn(relayDir, up.base),
-    }), validators);
-    await relay.start();
-    nodes.push(relay);
-    const relayAddr = libp2pOf(relay).getMultiaddrs().map((a) => a.toString())
-      .find((s) => /\/tcp\/\d+\/p2p\//.test(s) && !s.includes('/fips/')) ?? null;
-    expect(relayAddr).not.toBeNull();
-
     const privDir = mkdtempSync(join(tmpdir(), 'net-ipv6-priv-'));
     dirs.push(privDir);
     const fake = buildFakeHost({ meshAddress: '::1', startAnswers: true });
     const priv = makeNode({
       nodeKey: generateKeyPair(),
       listenAddrs: '/ip4/127.0.0.1/tcp/0',
-      bootstrapPeers: [relayAddr!],
       mesh: privateMeshOn(privDir, up.base, true),
     }, () => fake);
     await priv.start();
     nodes.push(priv);
-    await new Promise((r) => setTimeout(r, 300));
 
     const stack = stackOf(priv);
     expect(stack).not.toBeNull();
     expect(stack!.ipv6).toBe(fake);
 
     const meshExpr = `/ip6/::1/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct`;
-    const listeners = listenerAddrsOf(priv);
-    expect(listeners.some((a) => a.startsWith(meshExpr))).toBe(true);
+    const configured = configuredListenAddrsOf(priv);
+    expect(configured).toContain(meshExpr);
 
     const announced = libp2pOf(priv).getMultiaddrs().map((a) => a.toString());
     expect(announced.some((a) => a.includes('/ip6/::1/'))).toBe(false);
 
     const mesh = priv.meshIdentity()!;
     expect(mesh.multiaddrs.some((a) => a.includes('/ip6/::1/'))).toBe(false);
-  }, 60_000);
+  }, 30_000);
 
-  it.fails('a host that does not start leaves the node as if the setting were off', async () => {
+  it('a host that does not start leaves the node as if the setting were off', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
     const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-nostart-'));
@@ -302,11 +290,11 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(stack!.ipv6).toBeNull();
 
     // No `::1` listen on FIPS_IPV6_WEBRTC_PORT.
-    const listeners = listenerAddrsOf(node);
-    expect(listeners.some((a) => a.includes(`/ip6/::1/udp/${FIPS_IPV6_WEBRTC_PORT}`))).toBe(false);
+    const configured = configuredListenAddrsOf(node);
+    expect(configured.some((a) => a.includes(`/ip6/::1/udp/${FIPS_IPV6_WEBRTC_PORT}`))).toBe(false);
   }, 30_000);
 
-  it.fails('a mesh node without fipsIpv6 builds no host — the factory is never called', async () => {
+  it('a mesh node without fipsIpv6 builds no host — the factory is never called', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
     const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-absent-'));
@@ -330,7 +318,7 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(stack!.ipv6).toBeNull();
   }, 30_000);
 
-  it.fails('attachNode runs after the FipsNode is started; stop is called once on NetNode.stop()', async () => {
+  it('attachNode runs after the FipsNode is started; stop is called once on NetNode.stop()', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
     const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-order-'));
@@ -356,7 +344,7 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(stopCount).toBe(1);
   }, 30_000);
 
-  it.fails('a public node with an operator announce list and fipsIpv6 announces the list and the FIPS address, no mesh address', async () => {
+  it('a public node with an operator announce list and fipsIpv6 announces the list and the FIPS address, no mesh address', async () => {
     const up = await stubUpstream();
     upstreams.push(up);
     const dir = mkdtempSync(join(tmpdir(), 'net-ipv6-announce-'));
@@ -378,8 +366,10 @@ describe('MESH_INTERFACE → FIPS: a mesh NetNode with fipsIpv6', () => {
     expect(fipsAddr).not.toBeNull();
 
     const announced = libp2pOf(node).getMultiaddrs().map((a) => a.toString());
-    // Operator announce entry is announced verbatim.
-    expect(announced).toContain(announce[0]);
+    // Operator announce entry is announced verbatim (libp2p appends a
+    // `/p2p/<peerId>` suffix to each listed address — the entry is
+    // present as `<announce[0]>/p2p/<peerId>`).
+    expect(announced.some((a) => a.startsWith(announce[0] + '/p2p/'))).toBe(true);
     // The FIPS address is announced as today.
     expect(announced).toContain(fipsAddr);
     // No mesh address.

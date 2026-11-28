@@ -7,6 +7,7 @@ import { ping } from '@libp2p/ping';
 import { gossipsub } from '@libp2p/gossipsub';
 import { privateKeyFromRaw } from '@libp2p/crypto/keys';
 import { multiaddr } from '@multiformats/multiaddr';
+import type { Multiaddr } from '@multiformats/multiaddr';
 
 import type { Libp2p } from '@libp2p/interface';
 import type { OrderingBlock, UtxoTransaction, BlockHeader } from '@dagsocial/types';
@@ -118,14 +119,15 @@ import {
   effectiveAnnounce,
 } from './mesh/libp2p-options.js';
 import { startRelayRetry, type RelayRetry } from './mesh/relay-retry.js';
-import { FIPS_PUBLIC_INBOUND_MAX, RETRY_BASE_MS, RETRY_CAP_MS } from './mesh/constants.js';
+import { FIPS_IPV6_WEBRTC_PORT, FIPS_PUBLIC_INBOUND_MAX, RETRY_BASE_MS, RETRY_CAP_MS } from './mesh/constants.js';
 import {
   notisIdFromPeerId,
   localAddrsFor,
 } from './mesh/identity.js';
 import { loadFipsKey } from './mesh/fips-key.js';
-import { createFipsStack, type FipsStack } from './mesh/fips-stack.js';
+import { createFipsStack, type FipsStack, type FipsIpv6HostLike } from './mesh/fips-stack.js';
 import { UdpFipsTransport } from './mesh/fips-udp.js';
+import { FipsIpv6Host } from './mesh/fips-ipv6-host.js';
 import { npubOf } from './mesh/fips-identity.js';
 import { fipsMultiaddr } from './mesh/fips-addr.js';
 import { acmeSource, type CertificateSource, type IpCertificate } from './mesh/acme.js';
@@ -795,12 +797,27 @@ export class NetNode {
   private readonly certificateSource:
     | ((wss: WssConfig, stateDir: string) => CertificateSource)
     | null;
+  /**
+   * `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+   * the mesh"` — the factory the mesh branch of `start()` builds its
+   * IPv6 host from. The default builds a real `FipsIpv6Host`; a test
+   * hands in a fake to verify the wiring without root (`ip` and
+   * `socat`).
+   */
+  private readonly fipsIpv6Host: (publicKey: Uint8Array) => FipsIpv6HostLike & {
+    readonly meshAddress: string;
+    start(): Promise<boolean>;
+  };
 
   constructor(
     config: NetConfig,
     validators: NetValidators,
     peerStorage?: PeerStorage,
     certificateSource?: (wss: WssConfig, stateDir: string) => CertificateSource,
+    fipsIpv6Host?: (publicKey: Uint8Array) => FipsIpv6HostLike & {
+      readonly meshAddress: string;
+      start(): Promise<boolean>;
+    },
   ) {
     this.config = config;
     this.validators = validators;
@@ -809,6 +826,7 @@ export class NetNode {
     // Persistence seam), which is the valid non-production configuration.
     this.peerStorage = peerStorage ?? null;
     this.certificateSource = certificateSource ?? null;
+    this.fipsIpv6Host = fipsIpv6Host ?? ((publicKey) => new FipsIpv6Host({ publicKey }));
     // Ban hooks late-bind this.peerDb: it is created in start(), and the
     // closures read it at call time, so bans imposed before start (or after
     // stop) simply have no address surface to propagate to.
@@ -891,6 +909,13 @@ export class NetNode {
     // the mesh state directory after `assertStateDirIntegrity` runs so
     // a bad state directory still refuses first.
     let fipsStack: FipsStack | null = null;
+    // `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+    // the mesh"` — the host whose `start()` answered `true`, held so
+    // the public role's listen list and announce filter can read its
+    // mesh address. `null` with the setting off or a host whose start
+    // answered `false`.
+    let fipsIpv6Host: (FipsIpv6HostLike & { readonly meshAddress: string }) | null = null;
+    let fipsIpv6MeshAddress: string | null = null;
     if (mesh !== undefined) {
       assertMeshConfig(mesh);
       await assertStateDirIntegrity(mesh.stateDir);
@@ -925,6 +950,22 @@ export class NetNode {
             inboundMax: fipsPublic.listen === null ? 0 : FIPS_PUBLIC_INBOUND_MAX,
           })
         : undefined;
+      // `NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host
+      // on the mesh"` — the host is built from the FIPS identity's
+      // x-only key and started before `createFipsStack` and
+      // `createLibp2p`; `start()` answering `false` leaves the node
+      // as it is with the setting off
+      // (`MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"`).
+      // The host holds Node's `dgram` and `child_process`, which
+      // `src/browser.ts` cannot carry — it is built here.
+      if (mesh.fipsIpv6 === true) {
+        const host = this.fipsIpv6Host(fipsIdentity.xOnlyPubkey);
+        const started = await host.start();
+        if (started) {
+          fipsIpv6Host = host;
+          fipsIpv6MeshAddress = host.meshAddress;
+        }
+      }
       fipsStack = createFipsStack({
         identity: fipsIdentity,
         forwarding: true,
@@ -933,6 +974,7 @@ export class NetNode {
         linkOutbound: true,
         maxConnections: connectionCeiling,
         ...(udpTransport !== undefined ? { udp: udpTransport } : {}),
+        ...(fipsIpv6Host !== null ? { ipv6: fipsIpv6Host } : {}),
       });
       this.fipsStack = fipsStack;
     }
@@ -1044,6 +1086,31 @@ export class NetNode {
             `/fips/${npubOf(fipsStack.identity)}`,
           ];
         }
+        // `MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct
+        // at its mesh address and announces it nowhere"` — the mesh
+        // listen joins `publicListen` AFTER `effectiveAnnounce` has
+        // read it, so neither `announce` nor `appendAnnounce` carries
+        // the mesh address.
+        if (fipsIpv6MeshAddress !== null) {
+          publicListen.push(
+            `/ip6/${fipsIpv6MeshAddress}/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct`,
+          );
+        }
+        // `MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct
+        // at its mesh address and announces it nowhere"` — defence in
+        // depth over `AddressManager.getAddresses()`: a transport or
+        // observed address whose `ip6` component is the mesh address
+        // never reaches the announced set.
+        const meshAddrForFilter = fipsIpv6MeshAddress;
+        const publicAnnounceFilter = meshAddrForFilter !== null
+          ? ((mas: Multiaddr[]): Multiaddr[] =>
+              mas.filter((ma) => {
+                for (const c of ma.getComponents()) {
+                  if (c.name === 'ip6' && c.value === meshAddrForFilter) return false;
+                }
+                return true;
+              }))
+          : undefined;
         // NET_INTERFACE → Node Lifecycle →
         // "Every connection libp2p opens reaches net's hooks": libp2p is
         // created stopped, so `createLibp2p` resolves a libp2p that has
@@ -1063,6 +1130,7 @@ export class NetNode {
             ...(publicAnnounce?.appendAnnounce !== undefined
               ? { appendAnnounce: publicAnnounce.appendAnnounce }
               : {}),
+            ...(publicAnnounceFilter !== undefined ? { announceFilter: publicAnnounceFilter } : {}),
           },
           transports: publicTransports as never,
           connectionEncrypters: [noise()],
@@ -1089,6 +1157,18 @@ export class NetNode {
         const privateListen = meshListenAddrs(this.config.listenAddrs, mesh);
         if (fipsStack !== null) {
           privateListen.push(`/fips/${npubOf(fipsStack.identity)}`);
+        }
+        // `MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct
+        // at its mesh address and announces it nowhere"` — the mesh
+        // listen joins the private role's listen list as well; the
+        // `privateAnnounceFilter` keeps no address whose first
+        // component is neither `p2p-circuit` nor `fips`, so an
+        // `/ip6/<mesh addr>/.../webrtc-direct` address is dropped
+        // before the announce.
+        if (fipsIpv6MeshAddress !== null) {
+          privateListen.push(
+            `/ip6/${fipsIpv6MeshAddress}/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct`,
+          );
         }
         // NET_INTERFACE → Node Lifecycle →
         // "Every connection libp2p opens reaches net's hooks": see the
