@@ -126,8 +126,8 @@ describe('renderGatewayYaml / renderStrangerYaml — node.control.socket_path is
     expect(() => renderGatewayYaml(GATEWAY_HOST, STRANGER_NPUB, STRANGER_HOST, LAN_IF, tooLong)).toThrow(/SUN_LEN/);
   });
   it('an empty socket path throws', () => {
-    expect(() => renderStrangerYaml(STRANGER_HOST, '')).toThrow(/socket/);
-    expect(() => renderGatewayYaml(GATEWAY_HOST, STRANGER_NPUB, STRANGER_HOST, LAN_IF, '')).toThrow(/socket/);
+    expect(() => renderStrangerYaml(STRANGER_HOST, '')).toThrow(/controlSocketPath/);
+    expect(() => renderGatewayYaml(GATEWAY_HOST, STRANGER_NPUB, STRANGER_HOST, LAN_IF, '')).toThrow(/controlSocketPath/);
   });
 });
 
