@@ -28,7 +28,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { loadNodeKey } from '@dagsocial/net';
 import { CommandLog, isProcessAlive } from './lib/commands.mjs';
 import { readTopology, natRouters, publicMeshHosts, hostsBehindBrowserNat } from './lib/topology.mjs';
-import { renderGatewayYaml } from './lib/gateway-yaml.mjs';
+import { renderGatewayYaml, renderStrangerYaml } from './lib/gateway-yaml.mjs';
 import { buildPageConfig, buildIdentitiesOut, peerIdStringOf } from './lib/config.mjs';
 import { generateStageCerts } from './lib/pebble-certs.mjs';
 import { buildPebbleConfig } from './lib/pebble-config.mjs';
@@ -508,6 +508,32 @@ function teardown(cause) {
       }
     }
   }
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — `fips-gateway`
+  // (v0.5.3) hard-codes `/run/fips/gateway.sock` and creates `/run/fips`
+  // when absent. A failed up that got as far as spawning it leaves the
+  // socket and the directory on the host; the next user-run daemon's
+  // default-path resolver then picks `/run/fips/<file>` and fails at
+  // bind. Remove the socket and `rmdir` the directory when empty
+  // (`rmdir` refuses a non-empty directory, so an operator's own file
+  // left there is kept). `down.mjs` runs the same two lines on an
+  // ordinary teardown.
+  const sockLine = `[privileged] sudo rm -f /run/fips/gateway.sock /run/fips/control.sock`;
+  const dirLine = `[privileged] sudo sh -c 'rmdir /run/fips 2>/dev/null || true'`;
+  log.records.push(sockLine, dirLine);
+  process.stdout.write(sockLine + '\n');
+  process.stdout.write(dirLine + '\n');
+  if (!dryRun) {
+    try {
+      execFileSync('sudo', ['rm', '-f', '/run/fips/gateway.sock', '/run/fips/control.sock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (teardownErr) {
+      process.stderr.write(`teardown: sudo rm -f /run/fips/*.sock failed: ${decodeTeardownStderr(teardownErr) || teardownErr.message}\n`);
+    }
+    try {
+      execFileSync('sudo', ['sh', '-c', 'rmdir /run/fips 2>/dev/null || true'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (teardownErr) {
+      process.stderr.write(`teardown: sudo rmdir /run/fips failed: ${decodeTeardownStderr(teardownErr) || teardownErr.message}\n`);
+    }
+  }
   process.stdout.write(`[teardown complete] ${log.pids.length} PID(s), ${createdNamespaces.length} namespace(s), ${createdEtcNetnsPaths.length} /etc/netns path(s)\n`);
 }
 
@@ -756,8 +782,12 @@ if (strangerHost !== undefined) {
   // daemon starts with `persistent: true` and its cwd set to `strangerDir`
   // so it reads the same key file. The daemon's npub landing here — before
   // Phase 7 spawns pub1 or pub2 — is what lets each Notis node take it
-  // through FIPS_PUBLIC_PEERS at spawn time.
+  // through FIPS_PUBLIC_PEERS at spawn time. The daemon's control socket
+  // directory (`strangerRunDir/fips/`) is made here too — the daemon's
+  // sockbind helper creates a missing parent only under its default rule
+  // (`/run/fips/`), never under a `socket_path` an operator sets.
   log.shell('mkdir', ['-p', strangerDir]);
+  log.shell('mkdir', ['-p', dirname(strangerSockPath)]);
   log.shell('sh', ['-c', `test -f ${strangerPubPath} || ${fipsctlBin} keygen -d ${strangerDir}`]);
 
   if (dryRun) {
@@ -878,22 +908,7 @@ if (strangerHost !== undefined) {
   // peers. (MESH_INTERFACE → FIPS → "The FIPS packages are pinned by
   // release tarball" names the libp2p side; the daemon runs its own
   // release, with the same wire.)
-  const yamlBody = [
-    '# MESH_INTERFACE → Acceptance → "Through a stranger"',
-    'node:',
-    '  identity:',
-    '    persistent: true',
-    'tun:',
-    '  enabled: false',
-    'dns:',
-    '  enabled: false',
-    'transports:',
-    '  udp:',
-    `    bind_addr: "${strangerHost.addr}:${strangerHost.fips.udpPort}"`,
-    '    accept_connections: true',
-    'peers: []',
-    '',
-  ].join('\n');
+  const yamlBody = renderStrangerYaml(strangerHost, strangerCfg.sockPath);
   const yamlPlan = `[plan] write ${strangerYamlPath}`;
   log.records.push(yamlPlan);
   if (dryRun) {
@@ -904,13 +919,11 @@ if (strangerHost !== undefined) {
   }
 
   // Start the daemon inside notismesh-stranger as the invoking user. The
-  // daemon writes its control socket under `$XDG_RUNTIME_DIR/fips/`; a
-  // run-directory beside the yaml keeps everything the daemon leaves on
-  // disk inside the stage's own tree. RUST_LOG=debug mirrors the yaml's
-  // `log_level: debug` request so the identity line and transport settings
-  // land in the log.
+  // yaml names the control socket path, so `/run/fips` and
+  // `XDG_RUNTIME_DIR` do not reach the daemon's default-path resolver.
+  // `RUST_LOG=debug` mirrors the yaml's `log_level: debug` request so the
+  // identity line and transport settings land in the log.
   log.spawn(userWrap(nsOf('stranger'), {
-    XDG_RUNTIME_DIR: strangerRunDir,
     RUST_LOG: 'debug',
   }, strangerCfg.binaryPath).concat([
     '-c', strangerYamlPath,
@@ -959,25 +972,34 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   const gatewayDir = join(OUT_DIR, 'gateway');
   const gatewayYamlPath = join(gatewayDir, 'fips.yaml');
   const gatewayPubPath = join(gatewayDir, 'fips.pub');
-  // MESH_INTERFACE → Acceptance → "Through a gateway" — the daemon's
-  // control socket lives under `/run/fips/` on the host; a namespace
-  // shares `/run`, so the gateway's `fips-gateway` writes its own
-  // `gateway.sock` there, and `down.mjs` removes both at teardown. A
-  // longer path overruns `SUN_LEN` (measured 2026-11-28 by hand).
-  const gatewayRunDir = '/run/fips';
-  const gatewayDaemonSock = `${gatewayRunDir}/control.sock`;
-  const gatewayFipsctlSock = `${gatewayRunDir}/gateway.sock`;
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — the gateway
+  // daemon's own control socket lives under the stage's own tree, not
+  // `/run/fips`. v0.5.3's default picks `/run/fips/<file>` as soon as
+  // `/run/fips` exists (`src/config/mod.rs`, `resolve_default_socket_with`),
+  // which collides with `fips-gateway`'s hard-coded `/run/fips/
+  // gateway.sock` and leaves a sibling daemon that came up later trying
+  // to bind inside a root-owned directory. A per-host socket path under
+  // `stage/out/gateway/` keeps the daemon's ground its own; the path is
+  // short enough for `SUN_LEN` (108 bytes).
+  const gatewayRunDir = join(gatewayDir, 'rundir');
+  const gatewayDaemonSock = join(gatewayRunDir, 'fips', 'control.sock');
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — `fips-gateway`
+  // (v0.5.3's `src/gateway/control.rs`, `GATEWAY_SOCKET_PATH`) hard-codes
+  // its socket to `/run/fips/gateway.sock` and creates `/run/fips` itself
+  // when absent; the stage neither makes nor sets it. Both the up-time
+  // failure teardown and `down.mjs` remove the socket and `rmdir` the
+  // directory when empty, so a next run finds a clean host.
+  const gatewayFipsctlSock = '/run/fips/gateway.sock';
   const inner = `fips-${FIPS_VERSION}-linux-x86_64`;
   const fipsBin = join(CACHE_DIR, inner, 'fips');
   const fipsctlBin = join(CACHE_DIR, inner, 'fipsctl');
-  // `fips-gateway` is the v0.5.3 tarball's companion binary; the brief
-  // measurement names its path (`stage/cache/fips-0.5.3-linux-x86_64/`).
-  // A release that does not carry one refuses at the `test -x` line.
+  // `fips-gateway` is the v0.5.3 tarball's companion binary; a release
+  // that does not carry one refuses at the `test -x` line.
   const fipsGatewayBin = join(CACHE_DIR, inner, 'fips-gateway');
 
   log.shell('mkdir', ['-p', gatewayDir]);
+  log.shell('mkdir', ['-p', dirname(gatewayDaemonSock)]);
   log.shell('sh', ['-c', `test -f ${gatewayPubPath} || ${fipsctlBin} keygen -d ${gatewayDir}`]);
-  log.shell('sudo', ['sh', '-c', `mkdir -p ${gatewayRunDir}`], { privileged: true });
   log.shell('sh', ['-c', `test -x ${fipsGatewayBin}`]);
 
   // The LAN veth — one end in gateway's namespace, the other in
@@ -996,7 +1018,10 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   // stranger → pub1. The peer's shape — an object with `npub`, `alias`,
   // `addresses` and `connect_policy` — is v0.5.3's `PeerConfig`'s rule
   // (a struct with `deny_unknown_fields` and no string shorthand).
-  const yamlBody = renderGatewayYaml(gatewayHost, strangerCfg.npub, strangerHost, lanVethGateway);
+  // `node.control.socket_path` names the stage's own ground; without
+  // it the daemon's default resolver picks `/run/fips/<file>` as soon
+  // as `fips-gateway` has made `/run/fips`.
+  const yamlBody = renderGatewayYaml(gatewayHost, strangerCfg.npub, strangerHost, lanVethGateway, gatewayDaemonSock);
   const yamlPlan = `[plan] write ${gatewayYamlPath}`;
   log.records.push(yamlPlan);
   if (dryRun) process.stdout.write(yamlPlan + '\n');
@@ -1019,13 +1044,14 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
 
   // Start the daemon and `fips-gateway` as root. The tarball holds both
   // binaries beside `fipsctl`. The daemon's control socket writes under
-  // `/run/fips/control.sock`; `fips-gateway` writes its own `gateway.sock`
-  // beside it. Each takes its config from the gateway's `fips.yaml`.
-  // `log.spawn` records the pid in `pids.json` so `down.mjs` ends the
-  // tree and `rm`s the sockets.
+  // the stage's own tree (`node.control.socket_path` in the yaml);
+  // `fips-gateway` writes its own hard-coded `/run/fips/gateway.sock`
+  // and makes `/run/fips` itself when absent. Each takes its config
+  // from the gateway's `fips.yaml`. `log.spawn` records the pid in
+  // `pids.json` so `down.mjs` ends the tree and `rm`s the sockets.
   const daemonArgv = [
     'sudo', 'ip', 'netns', 'exec', gatewayNs,
-    'env', `XDG_RUNTIME_DIR=${gatewayRunDir.replace(/\/fips$/, '')}`, 'RUST_LOG=debug',
+    'env', 'RUST_LOG=debug',
     fipsBin, '-c', gatewayYamlPath,
   ];
   log.spawn(daemonArgv, { description: 'fips:gateway-daemon', logPath: logPathFor('fips:gateway-daemon') });
@@ -1033,13 +1059,13 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
 
   const gatewayArgv = [
     'sudo', 'ip', 'netns', 'exec', gatewayNs,
-    'env', `XDG_RUNTIME_DIR=${gatewayRunDir.replace(/\/fips$/, '')}`, 'RUST_LOG=debug',
+    'env', 'RUST_LOG=debug',
     fipsGatewayBin, '-c', gatewayYamlPath,
   ];
   log.spawn(gatewayArgv, { description: 'fips:gateway', logPath: logPathFor('fips:gateway') });
   recordWait(`fips:gateway writes ${gatewayFipsctlSock} and logs "fips-gateway running"`);
   // Dry-run records this socket path and the removals for a reader.
-  log.records.push(`[plan] fips-gateway writes ${gatewayFipsctlSock}; stage:down removes it and ${gatewayRunDir} when empty`);
+  log.records.push(`[plan] fips-gateway writes ${gatewayFipsctlSock} and creates /run/fips itself; teardown removes both`);
   // Document the observation for main (the first packet lost measurement):
   log.records.push(`[plan] step 2's client waits on its own retry; the gateway's first inbound datagram may be lost while the daemon makes its session (measured 2026-11-28)`);
 }
