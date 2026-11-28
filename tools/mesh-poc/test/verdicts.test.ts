@@ -38,6 +38,10 @@ import {
   verdictS10Split,
   verdictS10Through,
   verdictS10Probe,
+  verdictS11Resolve,
+  verdictS11Probe,
+  verdictS11Filter,
+  verdictS11Restart,
 } from '../stage/lib/verdicts.mjs';
 
 describe('skipped — missing measurement', () => {
@@ -77,6 +81,10 @@ describe('skipped — missing measurement', () => {
     ['verdictS10Split', verdictS10Split],
     ['verdictS10Through', verdictS10Through],
     ['verdictS10Probe', verdictS10Probe],
+    ['verdictS11Resolve', verdictS11Resolve],
+    ['verdictS11Probe', verdictS11Probe],
+    ['verdictS11Filter', verdictS11Filter],
+    ['verdictS11Restart', verdictS11Restart],
   ];
   for (const [name, f] of verdicts) {
     it(`${name}: null → skipped`, () => {
@@ -1961,5 +1969,151 @@ describe('verdictS10Probe — probes match byte for byte and the stranger\'s for
     const m: Record<string, unknown> = { ...PASS };
     delete m['forwardedBefore'];
     expect(verdictS10Probe(m)).toBe('FAIL');
+  });
+});
+
+describe('verdictS11Resolve — the gateway answers pub1\'s name with an address in the pool', () => {
+  const PASS = {
+    name: 'npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips',
+    poolAnswer: 'fd01::a0e2',
+    pool: 'fd01::/112',
+    digStdout: 'fd01::a0e2\n',
+  };
+  it.fails('an address inside the pool → PASS', () => {
+    expect(verdictS11Resolve(PASS)).toBe('PASS');
+  });
+  it.fails('an address outside the pool → FAIL', () => {
+    expect(verdictS11Resolve({ ...PASS, poolAnswer: 'fd02::1' })).toBe('FAIL');
+  });
+  it.fails('no answer → FAIL', () => {
+    expect(verdictS11Resolve({ ...PASS, poolAnswer: null })).toBe('FAIL');
+  });
+  it.fails('name without .fips suffix → FAIL', () => {
+    expect(verdictS11Resolve({ ...PASS, name: 'not-a-fips-name' })).toBe('FAIL');
+  });
+  it.fails('pool missing → FAIL', () => {
+    const m: Record<string, unknown> = { ...PASS };
+    delete m['pool'];
+    expect(verdictS11Resolve(m)).toBe('FAIL');
+  });
+});
+
+describe('verdictS11Probe — probes match byte for byte and the client reached pub1 at the pool address', () => {
+  const POOL = 'fd01::a0e2';
+  const NODE_ID = 'a'.repeat(64);
+  const PASS = {
+    nodeId: NODE_ID,
+    poolAnswer: POOL,
+    reachedAtPool: true,
+    reachedAddr: POOL,
+    transport: 'webrtc-direct',
+    probes: [
+      { path: '/blocks/current',
+        probe: { sha256: 'ab'.repeat(32), bytes: 123 },
+        direct: { sha256: 'ab'.repeat(32), bytes: 123 } },
+      { path: '/nipopow/proof/24/20',
+        probe: { sha256: 'cd'.repeat(32), bytes: 4567 },
+        direct: { sha256: 'cd'.repeat(32), bytes: 4567 } },
+    ],
+  };
+  it.fails('probes match and client reached pub1 at the pool address → PASS', () => {
+    expect(verdictS11Probe(PASS)).toBe('PASS');
+  });
+  it.fails('sha256 mismatch → FAIL', () => {
+    const m = { ...PASS, probes: [{
+      ...PASS.probes[0]!,
+      direct: { sha256: 'ee'.repeat(32), bytes: 123 },
+    }] };
+    expect(verdictS11Probe(m)).toBe('FAIL');
+  });
+  it.fails('bytes mismatch → FAIL', () => {
+    const m = { ...PASS, probes: [{
+      ...PASS.probes[0]!,
+      direct: { sha256: 'ab'.repeat(32), bytes: 999 },
+    }] };
+    expect(verdictS11Probe(m)).toBe('FAIL');
+  });
+  it.fails('client reached pub1 at another address → FAIL', () => {
+    expect(verdictS11Probe({ ...PASS, reachedAddr: 'fd01::beef' })).toBe('FAIL');
+  });
+  it.fails('reachedAtPool false → FAIL', () => {
+    expect(verdictS11Probe({ ...PASS, reachedAtPool: false })).toBe('FAIL');
+  });
+  it.fails('transport not webrtc-direct → FAIL', () => {
+    expect(verdictS11Probe({ ...PASS, transport: 'webrtc' })).toBe('FAIL');
+  });
+  it.fails('probes empty → FAIL', () => {
+    expect(verdictS11Probe({ ...PASS, probes: [] })).toBe('FAIL');
+  });
+  it.fails('a probe row missing its probe field → FAIL', () => {
+    const m = { ...PASS, probes: [{ path: '/blocks/current', probe: null, direct: PASS.probes[0]!.direct }] };
+    expect(verdictS11Probe(m)).toBe('FAIL');
+  });
+});
+
+describe('verdictS11Filter — a TCP dial to pub1\'s HTTP port at the pool does not answer', () => {
+  const PASS_REFUSED = {
+    poolAnswer: 'fd01::a0e2',
+    httpPort: 3100,
+    dialFailed: true,
+    reason: 'refused',
+  };
+  const PASS_TIMED = { ...PASS_REFUSED, reason: 'timed-out' };
+  it.fails('refused → PASS', () => {
+    expect(verdictS11Filter(PASS_REFUSED)).toBe('PASS');
+  });
+  it.fails('timed-out → PASS', () => {
+    expect(verdictS11Filter(PASS_TIMED)).toBe('PASS');
+  });
+  it.fails('a dial that connected → FAIL', () => {
+    expect(verdictS11Filter({ ...PASS_REFUSED, dialFailed: false, reason: 'ok' })).toBe('FAIL');
+  });
+  it.fails('reason not one of refused/timed-out → FAIL', () => {
+    expect(verdictS11Filter({ ...PASS_REFUSED, reason: 'ok' })).toBe('FAIL');
+  });
+  it.fails('poolAnswer missing → FAIL', () => {
+    const m: Record<string, unknown> = { ...PASS_REFUSED };
+    delete m['poolAnswer'];
+    expect(verdictS11Filter(m)).toBe('FAIL');
+  });
+  it.fails('httpPort missing → FAIL', () => {
+    const m: Record<string, unknown> = { ...PASS_REFUSED };
+    delete m['httpPort'];
+    expect(verdictS11Filter(m)).toBe('FAIL');
+  });
+});
+
+describe('verdictS11Restart — a new socat PID appears and the probe equals the direct read', () => {
+  const PASS = {
+    pidBefore: 120,
+    pidAfter: 125,
+    direct: { sha256: 'ab'.repeat(32), bytes: 123 },
+    probeAfter: { sha256: 'ab'.repeat(32), bytes: 123 },
+  };
+  it.fails('new PID and matching bytes → PASS', () => {
+    expect(verdictS11Restart(PASS)).toBe('PASS');
+  });
+  it.fails('no new PID → FAIL', () => {
+    expect(verdictS11Restart({ ...PASS, pidAfter: null })).toBe('FAIL');
+  });
+  it.fails('the same PID (socat never restarted) → FAIL', () => {
+    expect(verdictS11Restart({ ...PASS, pidAfter: 120 })).toBe('FAIL');
+  });
+  it.fails('post-restart sha256 mismatch → FAIL', () => {
+    expect(verdictS11Restart({
+      ...PASS,
+      probeAfter: { sha256: 'ee'.repeat(32), bytes: 123 },
+    })).toBe('FAIL');
+  });
+  it.fails('post-restart bytes mismatch → FAIL', () => {
+    expect(verdictS11Restart({
+      ...PASS,
+      probeAfter: { sha256: 'ab'.repeat(32), bytes: 999 },
+    })).toBe('FAIL');
+  });
+  it.fails('direct read missing → FAIL', () => {
+    const m: Record<string, unknown> = { ...PASS };
+    delete m['direct'];
+    expect(verdictS11Restart(m)).toBe('FAIL');
   });
 });
