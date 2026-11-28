@@ -5911,7 +5911,8 @@ and checks no checksum — the official source is trusted as served.
 
 **The IPv6 host runs `socat` and `ip`, and needs `CAP_NET_ADMIN`.** `FIPS_IPV6=on` (`MESH_INTERFACE → FIPS → "A node is
 an IPv6 host on the mesh when its operator turns it on"`) has the node make a TUN device with iproute2's `ip`, which
-every Debian install carries, and run `socat` on it; the root unit holds the capability (→ "The packaged services run
+every Debian install carries, and run `socat` on it under util-linux's `setpriv`, which Debian marks Essential (MESH_INTERFACE
+→ FIPS → "A TUN device `socat` holds carries the packets"); the root unit holds the capability (→ "The packaged services run
 as root, unsandboxed, by choice"). The tarball names neither — its node, with the setting on and no `socat`, runs
 without the IPv6 host (`MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"`) — and the Windows installer
 carries neither, the setting refused there.

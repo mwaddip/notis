@@ -39,7 +39,11 @@ queue's `dial-queue:calculated-addresses` progress event and its `AggregateError
 — and each is held by a case against the real libp2p, so an upgrade that moves one fails its case. **Six
 packages carry local patches** (pnpm's `patchedDependencies`, the diffs under `patches/`), each held by a case against
 the patched package: `@libp2p/webrtc`, whose certificate renewal timer re-arms past Node's timer limit (→ Transports →
-"The WebRTC-direct certificate persists"); `@libp2p/http-utils`, whose `readHeaders` hands a request's body back to its
+"The WebRTC-direct certificate persists"), and whose WebRTC-direct listener ties each inbound connection to the UDP
+port its request arrived on — unpatched, every connection takes the first listener's port, so a node with two
+WebRTC-direct listeners on different ports answers nothing on the second (measured 2026-11-28: the IPv6 host's
+listener at the mesh address beside the IPv4 one, → FIPS → "The node listens for WebRTC-direct at its mesh address and
+announces it nowhere"); `@libp2p/http-utils`, whose `readHeaders` hands a request's body back to its
 stream and whose Node-side server adapter is kept out of the browser's import path; `@libp2p/http-fetch`, whose
 request line carries the URL's query, whose string and bytes bodies keep the `content-type` the caller set, and whose
 string body is counted in UTF-8 bytes for its `content-length` — so a mesh read keeps its query and a mesh write its
@@ -58,6 +62,9 @@ channel of a stream that ended. `node-datachannel` reaches the node through `@li
 declaring it at that version for its case, and its patch names the one version the lockfile resolves: an install that
 resolves another fails on the unused patch. A pin that moves carries its patch to the new version, the cases deciding
 that it still applies and still holds.
+
+> ⚠ **AHEAD OF CODE (2026-11-28).** `@libp2p/webrtc`'s patch carries the renewal timer alone: its listener-port hunk
+> above leads `patches/@libp2p__webrtc@7.0.2.patch` (AU1 unit 2).
 
 ## Identity
 
@@ -448,8 +455,14 @@ gateway stops there — the gateway's to carry.
 address, the MTU and a route for `fd00::/8`; `socat` attaches to it and moves its packets to and from the node over UDP
 on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced; a
 `socat` that exits is started again after a wait drawn as a node's retry is (→ The client's node list → "Retry"), the
-device and its address kept; stopping the node deletes the device. The node needs `CAP_NET_ADMIN` and `socat`
+device and its address kept; stopping the node deletes the device. **`socat` ends with the node**: it runs under
+`setpriv --pdeathsig TERM`, so the kernel ends it when the node exits by any path — a `socat` the node outlived never
+holds the device or a socket the node passed it (libjuice opens its sockets without close-on-exec, so a `socat` started
+after libp2p inherits them; measured 2026-11-28). The node needs `CAP_NET_ADMIN`, `socat` and util-linux's `setpriv`
 (`NODE_INTERFACE → The packaged node`).
+
+> ⚠ **AHEAD OF CODE (2026-11-28).** The node spawns `socat` directly: "`socat` ends with the node" above leads
+> `fips-ipv6-host.ts` (AU1 unit 2).
 
 **The node listens for WebRTC-direct at its mesh address and announces it nowhere.** It listens at
 `[<mesh address>]:FIPS_IPV6_WEBRTC_PORT` with the certificate it uses at its other WebRTC-direct addresses; identify, the
