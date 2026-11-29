@@ -43,6 +43,12 @@ describe('fipsNameOf', () => {
       ]),
     ).toBeNull();
   });
+
+  it('refuses a FIPS-first address that carries a p2p-circuit', () => {
+    expect(
+      fipsNameOf([`/fips/${NPUB_A}/p2p/${PEER_R}/p2p-circuit/p2p/${PEER_A}`]),
+    ).toBeNull();
+  });
 });
 
 describe('ownCerthashes', () => {
