@@ -455,11 +455,6 @@ holds the device or a socket the node passed it (libjuice opens its sockets with
 after libp2p inherits them; measured 2026-11-28). The node needs `CAP_NET_ADMIN`, `socat` and util-linux's `setpriv`
 (`NODE_INTERFACE → The packaged node`).
 
-> ⚠ **AHEAD OF CODE (2026-11-29).** The mesh listener shares UDP 9733 with each box's public WebRTC-direct listener and
-> no socket is bound at the mesh address: the lead below and the `FIPS_IPV6_WEBRTC_PORT` row of this section's constants
-> table lead `@dagsocial/net`'s `constants.ts`, the node's `config.ts` and the stage's s11 (AU1, the mesh listener's
-> port).
-
 **The node listens for WebRTC-direct at its mesh address and announces it nowhere.** It listens at
 `[<mesh address>]:FIPS_IPV6_WEBRTC_PORT` with the certificate it uses at its other WebRTC-direct addresses; identify, the
 identity line and the DHT carry no address of its mesh address. A client behind a gateway reaches a pool address, not

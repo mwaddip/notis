@@ -5813,9 +5813,6 @@ its actual reach.
 | `FIPS_UDP_LISTEN` | `operational` | `""` | `<ip>:<port>` or `[<ip6>]:<port>` the node accepts public FIPS links on (`MESH_INTERFACE → FIPS → "A node may accept public links"`); unset, it links with no address it did not dial; refused unless `FIPS_PUBLIC=on` |
 | `FIPS_IPV6` | `operational` | `off` | `on` or `off`; `on` makes the mesh node an IPv6 host at its mesh address (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its operator turns it on"`); refused without `MESH_ROLE` and on any platform but Linux; refused where `MESH_LISTEN`, `MESH_STUN` or `FIPS_UDP_LISTEN` binds UDP port `FIPS_IPV6_WEBRTC_PORT` on any address, the message naming the setting and its value (`MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh address and announces it nowhere"`); apart from `FIPS_PUBLIC` |
 
-> ⚠ **AHEAD OF CODE (2026-11-29).** The node starts with `FIPS_IPV6=on` and a UDP listen on `FIPS_IPV6_WEBRTC_PORT`:
-> the row above's port refusal leads `packages/node/src/config.ts` (AU1, the mesh listener's port).
-
 **The key file is named for the store.** Nodes whose stores share a directory — a mesh of test nodes, `node-1.db`
 beside `node-2.db` — hold a key each with no setting of their own, and a wipe that removes the store's files,
 `dagsocial.db*`, leaves its key.
@@ -5900,10 +5897,6 @@ its directory.
 store and no seeds — under the build host's Node, the Windows build under the `node.exe` it carries — and fails
 unless the node answers `GET /blocks/current`.
 
-> ⚠ **AHEAD OF CODE (2026-11-29).** The `.deb` depends on `nodejs (>= 24)` and `socat` alone and suggests nothing: the
-> relations below lead `scripts/build-deb.sh`'s control block, the install command `README.md`'s `.deb` row, and the
-> next paragraph's firewall sentence the `node.env` template's `FIPS_IPV6` comment (AU1, the mesh listener's port).
-
 **The `.deb` and the tarball run the system's Node; the Windows installer carries its own.** The `.deb` depends on
 `nodejs (>= 24)`, `socat`, `iproute2`, `systemd` — its postinst runs `systemctl` and it ships units alone — and the C and
 C++ runtime libraries its native modules link, at the versions `dpkg-shlibdeps` reads from them when the package is
@@ -5942,9 +5935,6 @@ alone.
 system's Node; the package's install and upgrade never run it, so a box that never runs it is unchanged by the package.
 It runs as root alone — any other user is refused — with three commands: `setup`, `status` and `remove`. Each step it
 takes is one an operator can take by hand, and the documentation names each.
-
-> ⚠ **AHEAD OF CODE (2026-11-29).** `setup` can add its WebRTC-direct listen on `FIPS_IPV6_WEBRTC_PORT`: step 1's port
-> rule below leads `packages/node/src/access-point/plan.ts` (AU1, the mesh listener's port).
 
 **`setup` turns a box into an access point, in order**, printing each step as it takes it:
 
