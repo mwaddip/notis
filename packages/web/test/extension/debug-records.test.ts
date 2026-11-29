@@ -469,3 +469,28 @@ describe('the mesh sink records a `local-lookup` event under its kind with its f
     expect(lookups[0]).toMatchObject({ check: 7, ms: 42, outcome });
   });
 });
+
+// ---------------------------------------------------------------------------
+// WEB_INTERFACE → The extension → "The debug log" — "What the log records":
+// a `.fips` lookup is recorded as a `fips-name` event under its kind with
+// its `check`, `nodeId`, `name`, `ms` and `outcome`.
+// ---------------------------------------------------------------------------
+
+describe('the mesh sink records a `fips-name` event under its kind with its fields', () => {
+  it('a fips-name event is stored under kind fips-name with its outcome', async () => {
+    const log = makeDebugLog();
+    const NOTIS_ID = 'ba'.repeat(32);
+    const outcome = { result: 'answered', addrs: ['fd01::5'] };
+    log.record('fips-name' as unknown as import('../../src/extension/debug-log').DebugEventKind, {
+      check: 3,
+      nodeId: NOTIS_ID,
+      name: 'npub1xx.fips',
+      ms: 23,
+      outcome,
+    });
+    await log.flush();
+    const lookups = (await log.list()).filter((e) => e.kind === 'fips-name');
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0]).toMatchObject({ check: 3, nodeId: NOTIS_ID, name: 'npub1xx.fips', ms: 23, outcome });
+  });
+});

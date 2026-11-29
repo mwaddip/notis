@@ -142,6 +142,22 @@ function collectFromEvents(c: Collected, events: readonly DebugEvent[]): void {
         }
       }
     }
+    // WEB_INTERFACE → The extension → "The debug log" / The identifying
+    // values → "the addresses a `.fips` lookup answered or refused … since
+    // a gateway's pool or a mesh address says where its reader stands as
+    // an access point does". Each answered or refused address is an
+    // `addr` value replaced throughout the file.
+    if (e.kind === 'fips-name') {
+      const outcome = e['outcome'];
+      if (outcome !== null && typeof outcome === 'object') {
+        const addrs = (outcome as { addrs?: unknown }).addrs;
+        if (Array.isArray(addrs)) {
+          for (const a of addrs) {
+            if (typeof a === 'string') pushUnique(c, a, 'addr');
+          }
+        }
+      }
+    }
   }
 }
 

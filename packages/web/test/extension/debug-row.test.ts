@@ -132,6 +132,65 @@ describe("nodesBlock — the reach line of a FIPS connection", () => {
   });
 });
 
+// WEB_INTERFACE → The settings window → "The debug row" — "a node reached by
+// its `.fips` name reads `webrtc-direct · .fips`".
+describe("nodesBlock — a node reached by its .fips name", () => {
+  it("reads webrtc-direct · .fips", async () => {
+    const NODE_B = '68112eb3027cf9649a2ebc7f5caa48dbaf7fdb77ad3b1427176767ed2bf50d09';
+
+    const node: NodeEntry = {
+      notisId: NODE_B,
+      firstContact: false, known: false, byHand: false, yours: false,
+      local: false,
+      status: 'ok',
+      failures: 0, retryAtMs: 0, readMs: 42, behindBy: null,
+      addrs: [],
+      droppedAddrs: [],
+      evidence: null,
+      lastFailure: null, lastFailures: {},
+      transport: 'webrtc-direct', path: 'fips-name',
+      via: null,
+      api: null,
+      seenMs: null,
+    };
+
+    const diag: MeshDiagnostics = {
+      connections: [{
+        connId: 'c1',
+        peer: NODE_B,
+        peerKind: 'notis',
+        remoteAddr: '/ip6/fd01::5/udp/9734/webrtc-direct/certhash/uEiAHocoutEO27UicmZa5J6i7mvNBHjnfOtnAeSTMAR0Ezg/p2p/12D3KooWGpbmMichyTNz56FYsZd8W5rok6JaggtBaXKNqXsdQ8sa',
+        direction: 'outbound',
+        transport: 'webrtc-direct',
+        path: 'fips-name',
+        limited: false,
+        ageMs: 500,
+        handshake: { verdict: 'passed', reason: null },
+      }],
+      gossip: { meshPeers: 0, directPeers: 0 },
+      iceServers: [],
+    };
+
+    const row = debugRow({
+      seam: makeSeam(emptyState({ nodes: [node] }), diag),
+      reader: () => ({
+        identityLoaded: false, unlocked: false, pubKeyHex: null, name: null,
+        pending: [], waiting: [], lastTipRun: null, lastFiguresRun: null, lastNamesRun: null,
+      }),
+      now: () => 0,
+    });
+    document.body.appendChild(row);
+    const toggle = row.querySelector<HTMLButtonElement>('.field > button.word')!;
+    toggle.click();
+    await flush();
+
+    const text = row.querySelector('.debug-body')!.textContent ?? '';
+    expect(text).toContain('webrtc-direct · .fips');
+    expect(text).not.toContain('webrtc-direct · direct');
+    expect(text).not.toContain('webrtc-direct · fips-name');
+  });
+});
+
 // WEB_INTERFACE → The extension → "The debug file" — "save as file takes
 // the snapshot and the events at the press, as `refresh` does, and the row
 // shows that snapshot after it, so the file holds every event recorded until
