@@ -280,6 +280,43 @@ describe('mesh client — .fips name pass', () => {
     expect(resolveCalls, 'no lookup for a blacklisted entry').toEqual([]);
   }, 15_000);
 
+  it('a node in its retry window is not looked up in the second check', async () => {
+    // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+    // the candidate's filter `d !== 'failed' && d !== 'skipped'` holds a
+    // node that phase 1 did not dial this check. First check: the dial
+    // fails and the lookup runs; second check: the entry sits in its
+    // retry window with no open connection, so phase 1 does not dial
+    // and the pass does not look up.
+    const tip = await startTipServer({ status: 200, body: JSON.stringify({ height: 7, hash: 'b'.repeat(64) }) });
+    servers.push(tip.srv);
+    const target = makeIdentity();
+    const webrtcAddr = `/ip4/8.8.8.8/udp/9733/webrtc-direct/certhash/${CH_A}/p2p/${target.peerId}`;
+    const fipsAddr = `/fips/${target.npub}/p2p/${target.peerId}`;
+    const resolveCalls: string[] = [];
+    const client = await startMeshClient({
+      firstContact: [
+        { notisId: HEX64_API, addrs: [], api: tip.base },
+        { notisId: target.notisId, addrs: [webrtcAddr, fipsAddr] },
+      ],
+      network: 'devnet',
+      profile: PROFILE,
+      agentName: 'notis-mesh-fips-name',
+      resolve: resolveUnreachable,
+      fipsNames: {
+        resolve: async (name) => { resolveCalls.push(name); return ['fd01::5']; },
+      },
+    });
+    clients.push(client);
+    dialDisabled(client);
+    await client.check();
+    expect(resolveCalls.length, 'one lookup in the first check').toBe(1);
+    await client.check();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(resolveCalls.length, 'no second lookup while the entry is in its retry window').toBe(1);
+    const entry = client.state().nodes.find((n) => n.notisId === target.notisId);
+    expect(entry?.status, 'the entry sits in retry').toBe('retry');
+  }, 15_000);
+
   it('a node blacklisted between its phase-1 dial and the .fips pass is not looked up', async () => {
     // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
     // a gossiped lie that lands mid-check blacklists the entry; the
