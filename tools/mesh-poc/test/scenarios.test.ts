@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FIPS_IPV6_WEBRTC_PORT } from '@dagsocial/net';
 import { buildPredicate } from '../stage/cdp.mjs';
+import { verdictS11Reread } from '../stage/lib/verdicts.mjs';
 import * as s1 from '../stage/scenarios/s1-no-name.mjs';
 import * as s2 from '../stage/scenarios/s2-nat.mjs';
 import * as s3 from '../stage/scenarios/s3-node-goes-away.mjs';
@@ -1898,8 +1900,9 @@ describe('s11 — firstContactMultiaddrFromIdentity', () => {
   // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
   // mesh address and announces it nowhere" — the dialled multiaddr
   // carries the pool address the gateway's DNS answered,
-  // `FIPS_IPV6_WEBRTC_PORT`, the certhash from pub1's own WebRTC-direct
-  // address and pub1's peer id.
+  // `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT`, the certhash from pub1's
+  // own WebRTC-direct address, and pub1's peer id. The function reads
+  // the port from net; the caller passes identity and the pool answer.
   const PEER_ID = '12D3KooWCnwwicBE8ujqkyzjbT4xPyFqggDxJdeNVcBehtt3AHiA';
   const CERTHASH = 'uEiAE_EXAMPLE_CERTHASH_BYTES______________________';
   const IDENTITY = {
@@ -1912,24 +1915,20 @@ describe('s11 — firstContactMultiaddrFromIdentity', () => {
     ],
   };
   const POOL_ANSWER = 'fd01::a0e2';
-  const WEBRTC_PORT = 9733;
-  it('builds an /ip6/<pool>/udp/<port>/webrtc-direct/certhash/<ch>/p2p/<id> address', () => {
-    const addr = s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, WEBRTC_PORT);
-    expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/${WEBRTC_PORT}/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
+  it('builds an /ip6/<pool>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<ch>/p2p/<id> address', async () => {
+    expect(FIPS_IPV6_WEBRTC_PORT).toBe(9734);
+    const addr = await s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER);
+    expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
   });
-  it('an identity with no /webrtc-direct/certhash/.../p2p/ entry throws', () => {
+  it('an identity with no /webrtc-direct/certhash/.../p2p/ entry throws', async () => {
     const noWebrtc = { ...IDENTITY, multiaddrs: [`/ip4/11.100.0.11/tcp/4002/p2p/${PEER_ID}`] };
-    expect(() => s11.firstContactMultiaddrFromIdentity(noWebrtc, POOL_ANSWER, WEBRTC_PORT)).toThrow(/webrtc-direct/);
+    await expect(s11.firstContactMultiaddrFromIdentity(noWebrtc, POOL_ANSWER)).rejects.toThrow(/webrtc-direct/);
   });
-  it('a null identity throws with a readable message', () => {
-    expect(() => s11.firstContactMultiaddrFromIdentity(null, POOL_ANSWER, WEBRTC_PORT)).toThrow();
+  it('a null identity throws with a readable message', async () => {
+    await expect(s11.firstContactMultiaddrFromIdentity(null, POOL_ANSWER)).rejects.toThrow();
   });
-  it('an empty pool answer throws', () => {
-    expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, '', WEBRTC_PORT)).toThrow(/poolAddr/);
-  });
-  it('a webrtc port out of range throws', () => {
-    expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 0)).toThrow();
-    expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 65_536)).toThrow();
+  it('an empty pool answer throws', async () => {
+    await expect(s11.firstContactMultiaddrFromIdentity(IDENTITY, '')).rejects.toThrow(/poolAddr/);
   });
 });
 
@@ -1984,19 +1983,20 @@ describe('s11 — parseDigShortAaaa (one IPv6 line from `dig +short` stdout)', (
   });
 });
 
-describe('s11 — describe() names four steps in the scenario\'s order', () => {
-  it('describe() lists the four steps the brief names', () => {
+describe('s11 — describe() names five steps in the scenario\'s order', () => {
+  it('describe() lists the five steps the scenario names, the fifth naming pub1 restarted', () => {
     const names = s11.describe();
-    expect(names.length).toBe(4);
+    expect(names.length).toBe(5);
     expect(names[0]).toMatch(/name/);
     expect(names[1]).toMatch(/byte for byte/);
     expect(names[2]).toMatch(/filter/i);
     expect(names[3]).toMatch(/socat/);
+    expect(names[4]).toMatch(/restart/i);
   });
-  it('run({dryRun:true}) returns four results, every verdict skipped', async () => {
+  it('run({dryRun:true}) returns five results, every verdict skipped', async () => {
     const r = await s11.run({ dryRun: true, topology: TOPOLOGY, outDir: '/tmp/s11-dry' });
     expect(r.scenario).toBe('s11');
-    expect(r.steps.length).toBe(4);
+    expect(r.steps.length).toBe(5);
     for (const step of r.steps) {
       expect(step.verdict, step.name).toBe('skipped');
     }
@@ -2007,5 +2007,55 @@ describe('s11 — describe() names four steps in the scenario\'s order', () => {
     s11.applyFaults(log, TOPOLOGY);
     expect(records.some((r) => r.includes('miner-steady-pause]') && r.includes('STOP'))).toBe(true);
     expect(records.some((r) => r.includes('miner-steady-pause]') && r.includes('CONT'))).toBe(true);
+  });
+});
+
+// MESH_INTERFACE → Acceptance → "Through a gateway" — the verdict for
+// scenario 11 step 5: a re-read of pub1 through the gateway after pub1
+// has stopped and come back. PASSes an equal probe with a new PID and
+// the device present and UP; FAILs an unequal probe, a missing device,
+// and a probe that never answered within the bound.
+describe('verdictS11Reread — the re-read after pub1 restarts', () => {
+  const PASS = {
+    pidBefore: 100,
+    pidAfter: 200,
+    device: { name: 'notis0', present: true, up: true },
+    direct: { sha256: 'ab'.repeat(32), bytes: 123 },
+    probeAfter: { sha256: 'ab'.repeat(32), bytes: 123 },
+    timeToEqualMs: 7500,
+  };
+  it('equal probe, new PID, device present and UP → PASS', () => {
+    expect(verdictS11Reread(PASS)).toBe('PASS');
+  });
+  it('an unequal probe → FAIL', () => {
+    expect(verdictS11Reread({
+      ...PASS,
+      probeAfter: { sha256: 'ee'.repeat(32), bytes: 123 },
+    })).toBe('FAIL');
+  });
+  it('a missing device → FAIL', () => {
+    expect(verdictS11Reread({
+      ...PASS,
+      device: { name: 'notis0', present: false, up: false },
+    })).toBe('FAIL');
+  });
+  it('a probe that never answered within the bound → FAIL', () => {
+    expect(verdictS11Reread({
+      ...PASS,
+      probeAfter: null,
+      timeToEqualMs: null,
+    })).toBe('FAIL');
+  });
+  it('pidAfter equals pidBefore (unchanged PID) → FAIL', () => {
+    expect(verdictS11Reread({
+      ...PASS,
+      pidAfter: PASS.pidBefore,
+    })).toBe('FAIL');
+  });
+  it('probe sha256 matches but bytes differ → FAIL', () => {
+    expect(verdictS11Reread({
+      ...PASS,
+      probeAfter: { sha256: PASS.direct.sha256, bytes: PASS.direct.bytes + 1 },
+    })).toBe('FAIL');
   });
 });

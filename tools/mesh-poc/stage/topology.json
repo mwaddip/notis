@@ -14,10 +14,9 @@
       "veth": "p1",
       "mesh": {
         "role": "public",
-        "webrtcPort": 4001,
+        "webrtcPort": 9733,
         "tcpPort": 4002,
         "stunPort": 3478,
-        "fipsIpv6WebrtcPort": 9733,
         "wss": {
           "port": 443,
           "acmeChallengePort": 5002

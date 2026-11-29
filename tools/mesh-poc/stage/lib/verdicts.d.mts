@@ -38,3 +38,4 @@ export function verdictS11Resolve(m: unknown): Verdict;
 export function verdictS11Probe(m: unknown): Verdict;
 export function verdictS11Filter(m: unknown): Verdict;
 export function verdictS11Restart(m: unknown): Verdict;
+export function verdictS11Reread(m: unknown): Verdict;

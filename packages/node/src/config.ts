@@ -15,6 +15,7 @@ import {
   PUBLIC_FIPS_PEERS,
   FIPS_UDP_DEFAULT_PORT,
   FIPS_PUBLIC_PEERS_MAX,
+  FIPS_IPV6_WEBRTC_PORT,
 } from '@dagsocial/net';
 import { DEFAULT_MAX_MEMPOOL_ENTRIES } from './store/mempool.js';
 import { DECIMAL_INT } from './decimal-int.js';
@@ -1015,6 +1016,30 @@ function parseMeshConfig(opts: {
   const stun = parseMeshStun(opts.stun);
   if (role === 'private' && stun !== undefined) {
     throw new Error('Invalid MESH_STUN — a private node does not serve STUN');
+  }
+  // NODE_INTERFACE → Configuration — the `FIPS_IPV6` row: refused where
+  // `MESH_LISTEN`, `MESH_STUN` or `FIPS_UDP_LISTEN` binds UDP port
+  // `FIPS_IPV6_WEBRTC_PORT` (MESH_INTERFACE → FIPS → "The node listens for
+  // WebRTC-direct at its mesh address and announces it nowhere").
+  if (fipsIpv6On) {
+    for (const a of listen) {
+      const m = /\/udp\/(\d+)(?:\/|$)/.exec(a);
+      if (m !== null && Number(m[1]) === FIPS_IPV6_WEBRTC_PORT) {
+        throw new Error(
+          `Invalid FIPS_IPV6 "on" — MESH_LISTEN "${a}" binds UDP ${FIPS_IPV6_WEBRTC_PORT}, the mesh address's WebRTC-direct port`,
+        );
+      }
+    }
+    if (stun !== undefined && stun !== null && stun.port === FIPS_IPV6_WEBRTC_PORT) {
+      throw new Error(
+        `Invalid FIPS_IPV6 "on" — MESH_STUN "${opts.stun}" binds UDP ${FIPS_IPV6_WEBRTC_PORT}, the mesh address's WebRTC-direct port`,
+      );
+    }
+    if (fipsUdpListenParsed !== null && fipsUdpListenParsed.port === FIPS_IPV6_WEBRTC_PORT) {
+      throw new Error(
+        `Invalid FIPS_IPV6 "on" — FIPS_UDP_LISTEN "${opts.fipsUdpListen}" binds UDP ${FIPS_IPV6_WEBRTC_PORT}, the mesh address's WebRTC-direct port`,
+      );
+    }
   }
   const stunServers = parseMeshAddrList(opts.stunServers);
   const wss = parseMeshWss(opts.wss, opts.acmeDirectory, opts.acmeChallengePort);

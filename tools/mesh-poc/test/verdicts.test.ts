@@ -42,6 +42,7 @@ import {
   verdictS11Probe,
   verdictS11Filter,
   verdictS11Restart,
+  verdictS11Reread,
 } from '../stage/lib/verdicts.mjs';
 
 describe('skipped — missing measurement', () => {
@@ -85,6 +86,7 @@ describe('skipped — missing measurement', () => {
     ['verdictS11Probe', verdictS11Probe],
     ['verdictS11Filter', verdictS11Filter],
     ['verdictS11Restart', verdictS11Restart],
+    ['verdictS11Reread', verdictS11Reread],
   ];
   for (const [name, f] of verdicts) {
     it(`${name}: null → skipped`, () => {

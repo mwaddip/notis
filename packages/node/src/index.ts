@@ -5,6 +5,7 @@ import { seedGenesisState } from './services/genesis-state.js';
 import { getNetworkRecord } from './store/identity-records.js';
 import { startBlockCreator, stopBlockCreator } from './services/block-creator.js';
 import { createApp, createAdminApp, listenPublic } from './server.js';
+import { makeShutdownHandler } from './shutdown.js';
 import {
   initJournal,
   emitServerStarting,
@@ -391,24 +392,16 @@ server.on('listening', () => {
 // ---------------------------------------------------------------------------
 
 // 7. Graceful shutdown
-process.on('SIGINT', () => {
-  emitShutdownSignalReceived('SIGINT');
-  stopBlockCreator();
-  net.stop().catch((err: unknown) => console.warn(`Net stop error: ${String(err)}`));
-  closeDb();
-  server.close();
-  adminServer.close();
-  emitServerShuttingDown('SIGINT');
-  process.exit(0);
+// NODE_INTERFACE → Net Integration → "The node stops its networking before it exits"
+const shutdown = makeShutdownHandler({
+  emitSignalReceived: emitShutdownSignalReceived,
+  stopBlockCreator,
+  closeServers: () => { server.close(); adminServer.close(); },
+  stopNet: () => net.stop(),
+  closeDb,
+  emitShuttingDown: emitServerShuttingDown,
+  warn: (line) => { console.warn(line); },
+  exit: (code) => { process.exit(code); },
 });
-
-process.on('SIGTERM', () => {
-  emitShutdownSignalReceived('SIGTERM');
-  stopBlockCreator();
-  net.stop().catch((err: unknown) => console.warn(`Net stop error: ${String(err)}`));
-  closeDb();
-  server.close();
-  adminServer.close();
-  emitServerShuttingDown('SIGTERM');
-  process.exit(0);
-});
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

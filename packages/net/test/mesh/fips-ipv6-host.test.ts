@@ -9,7 +9,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import dgram from 'node:dgram';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import {
   FIPS_IPV6_DEVICE,
@@ -127,6 +128,39 @@ function makeFakeRun(): FakeRun {
     }
   };
   return { run, calls, failAt };
+}
+
+// A box with a device of the name in the given operstate (null: none). The
+// fake `ip tuntap add` refuses while a device exists, `ip link del` removes
+// it, and a made device reads `down` until something holds it.
+function makeBox(
+  device: string,
+  operstate: string | null,
+): FakeRun & { readOperstate: (d: string) => Promise<string | null> } {
+  const calls: FakeRun['calls'] = [];
+  const failAt = new Map<string, Error>();
+  let state = operstate;
+  const run = async (cmd: string, args: readonly string[]): Promise<void> => {
+    calls.push({ cmd, args });
+    const key = joinArgv(cmd, args);
+    for (const [prefix, err] of failAt.entries()) {
+      if (key.startsWith(prefix)) {
+        failAt.delete(prefix);
+        throw err;
+      }
+    }
+    if (key === `ip link del ${device}`) {
+      if (state === null) throw new Error(`Cannot find device "${device}"`);
+      state = null;
+      return;
+    }
+    if (key.startsWith('ip tuntap add')) {
+      if (state !== null) throw new Error('ioctl(TUNSETIFF): Device or resource busy');
+      state = 'down';
+    }
+  };
+  const readOperstate = async (d: string): Promise<string | null> => (d === device ? state : null);
+  return { run, calls, failAt, readOperstate };
 }
 
 function joinArgv(cmd: string, args: readonly string[]): string {
@@ -278,6 +312,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
         publicKey: OWN_XONLY,
         device: TEST_DEVICE,
         run: fakeRun.run,
+        readOperstate: async () => null,
         spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
         log: (l) => logs.push(l),
         random: () => 0,
@@ -286,7 +321,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
       expect(started).toBe(true);
       const own = meshAddressOf(OWN_XONLY);
       const meshText = host.meshAddress;
-      // The four ip commands, in order.
+      // The four ip commands, in order, on a box with no device of the name.
       expect(fakeRun.calls.length).toBe(4);
       expect(fakeRun.calls[0]).toEqual({
         cmd: 'ip',
@@ -325,30 +360,140 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
 
   // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
   it(
-    'a device left on the box is replaced — tuntap add rejects File exists once, then ip link del and the four again, and resolves true',
+    'a box with no device of the name runs the four ip commands and no ip link del, and resolves true',
     async () => {
-      const fakeRun = makeFakeRun();
+      const box = makeBox(TEST_DEVICE, null);
       const fakeSpawn = makeFakeSpawn();
-      fakeRun.failAt.set('ip tuntap add', new Error('File exists'));
       const host = new FipsIpv6Host({
         publicKey: OWN_XONLY,
         device: TEST_DEVICE,
-        run: fakeRun.run,
+        run: box.run,
+        readOperstate: box.readOperstate,
         spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
         log: () => {},
         random: () => 0,
       });
       const { started } = await driveStart(host, fakeSpawn);
       expect(started).toBe(true);
-      // One 'tuntap add' refusal, one 'ip link del', then the four again.
-      const argv = fakeRun.calls.map((c) => joinArgv(c.cmd, c.args));
+      const argv = box.calls.map((c) => joinArgv(c.cmd, c.args));
+      expect(argv.length).toBe(4);
       expect(argv[0]).toBe(`ip tuntap add mode tun dev ${TEST_DEVICE}`);
-      expect(argv[1]).toBe(`ip link del ${TEST_DEVICE}`);
-      expect(argv[2]).toBe(`ip tuntap add mode tun dev ${TEST_DEVICE}`);
-      expect(argv[3]).toContain('ip -6 addr add');
-      expect(argv[4]).toContain('ip link set dev');
-      expect(argv[5]).toContain('ip -6 route add fd00::/8');
+      expect(argv.some((l) => l.startsWith('ip link del'))).toBe(false);
+      await host.stop();
+    },
+  );
+
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  it(
+    'a device of the name that reads down is deleted, then the four ip commands run, and start resolves true',
+    async () => {
+      const box = makeBox(TEST_DEVICE, 'down');
+      const fakeSpawn = makeFakeSpawn();
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device: TEST_DEVICE,
+        run: box.run,
+        readOperstate: box.readOperstate,
+        spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
+        log: () => {},
+        random: () => 0,
+      });
+      const { started } = await driveStart(host, fakeSpawn);
+      expect(started).toBe(true);
+      const argv = box.calls.map((c) => joinArgv(c.cmd, c.args));
+      expect(argv.length).toBe(5);
+      expect(argv[0]).toBe(`ip link del ${TEST_DEVICE}`);
+      expect(argv[1]).toBe(`ip tuntap add mode tun dev ${TEST_DEVICE}`);
+      expect(argv[2]).toContain('ip -6 addr add');
+      expect(argv[3]).toContain('ip link set dev');
+      expect(argv[4]).toContain('ip -6 route add fd00::/8');
       expect(fakeSpawn.calls.length).toBe(1);
+      await host.stop();
+    },
+  );
+
+  // MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"
+  it(
+    'a device of the name that reads up resolves false, logs one line naming it, runs no ip command and leaves no node socket open',
+    async () => {
+      const box = makeBox(TEST_DEVICE, 'up');
+      const fakeSpawn = makeFakeSpawn();
+      const logs: string[] = [];
+      const udpBefore = process.getActiveResourcesInfo().filter((r) => r === 'UDPWrap').length;
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device: TEST_DEVICE,
+        run: box.run,
+        readOperstate: box.readOperstate,
+        spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
+        log: (l) => logs.push(l),
+        random: () => 0,
+      });
+      const started = await host.start();
+      expect(started).toBe(false);
+      expect(box.calls.length).toBe(0);
+      expect(logs.length).toBe(1);
+      expect(logs[0]).toContain(TEST_DEVICE);
+      expect(fakeSpawn.calls.length).toBe(0);
+      await new Promise((r) => setTimeout(r, 60));
+      const udpAfter = process.getActiveResourcesInfo().filter((r) => r === 'UDPWrap').length;
+      expect(udpAfter).toBeLessThanOrEqual(udpBefore);
+      await host.stop();
+      expect(box.calls.length).toBe(0);
+    },
+  );
+
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  it(
+    'an operstate read that fails for another reason than a missing device runs the four ip commands and deletes nothing',
+    async () => {
+      const box = makeBox(TEST_DEVICE, 'down');
+      const fakeSpawn = makeFakeSpawn();
+      const logs: string[] = [];
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device: TEST_DEVICE,
+        run: box.run,
+        readOperstate: async () => {
+          throw new Error('EACCES: permission denied');
+        },
+        spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
+        log: (l) => logs.push(l),
+        random: () => 0,
+      });
+      const started = await host.start();
+      expect(started).toBe(false);
+      const argv = box.calls.map((c) => joinArgv(c.cmd, c.args));
+      expect(argv).toEqual([`ip tuntap add mode tun dev ${TEST_DEVICE}`]);
+      expect(logs.length).toBe(1);
+      expect(logs[0]).toContain('tuntap add');
+      await host.stop();
+    },
+  );
+
+  // MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"
+  it(
+    'a tuntap add that is refused resolves false and runs no ip link del',
+    async () => {
+      const box = makeBox(TEST_DEVICE, null);
+      const fakeSpawn = makeFakeSpawn();
+      box.failAt.set('ip tuntap add', new Error('RTNETLINK answers: Operation not permitted'));
+      const logs: string[] = [];
+      const host = new FipsIpv6Host({
+        publicKey: OWN_XONLY,
+        device: TEST_DEVICE,
+        run: box.run,
+        readOperstate: box.readOperstate,
+        spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
+        log: (l) => logs.push(l),
+        random: () => 0,
+      });
+      const started = await host.start();
+      expect(started).toBe(false);
+      expect(logs.length).toBe(1);
+      expect(logs[0]).toContain('tuntap add');
+      const argv = box.calls.map((c) => joinArgv(c.cmd, c.args));
+      expect(argv).toEqual([`ip tuntap add mode tun dev ${TEST_DEVICE}`]);
       await host.stop();
     },
   );
@@ -357,7 +502,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
   it(
     'an ip command refused past tuntap add resolves false, logs one line naming it, runs ip link del, and leaves no node socket open',
     async () => {
-      const fakeRun = makeFakeRun();
+      const fakeRun = makeBox(TEST_DEVICE, null);
       const fakeSpawn = makeFakeSpawn();
       fakeRun.failAt.set('ip -6 addr add', new Error('RTNETLINK answers: Permission denied'));
       const logs: string[] = [];
@@ -365,6 +510,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
         publicKey: OWN_XONLY,
         device: TEST_DEVICE,
         run: fakeRun.run,
+        readOperstate: fakeRun.readOperstate,
         spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
         log: (l) => logs.push(l),
         random: () => 0,
@@ -375,7 +521,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
       expect(logs.length).toBe(1);
       expect(logs[0]).toContain('addr add');
       expect(logs[0]).toContain('RTNETLINK answers: Permission denied');
-      // ip link del cleans whatever tuntap add made.
+      // ip link del removes the device this start made.
       const lastCmd = fakeRun.calls[fakeRun.calls.length - 1]!;
       expect(joinArgv(lastCmd.cmd, lastCmd.args)).toBe(`ip link del ${TEST_DEVICE}`);
       await host.stop();
@@ -406,6 +552,7 @@ describe('MESH_INTERFACE → FIPS: the TUN driver — start sequence', () => {
         publicKey: OWN_XONLY,
         device: TEST_DEVICE,
         run: fakeRun.run,
+        readOperstate: async () => null,
         spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
         log: (l) => logs.push(l),
         random: () => 0,
@@ -1015,6 +1162,7 @@ describe('MESH_INTERFACE → FIPS: socat restart and the node socket', () => {
         publicKey: OWN_XONLY,
         device: TEST_DEVICE,
         run: fakeRun.run,
+        readOperstate: async () => null,
         spawn: fakeSpawn.spawn as unknown as typeof import('node:child_process').spawn,
         log: (l) => logs.push(l),
         random: () => 0,
@@ -1113,38 +1261,55 @@ describe('MESH_INTERFACE → FIPS: the TUN device really carries packets', () =>
   } catch {
     socatOnPath = false;
   }
-  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
-  it.skipIf(uid === undefined || uid !== 0 || !socatOnPath)(
-    'ping -6 into an fd00::/8 address other than the own answers with Destination Unreachable, and stop leaves no device (runs only as root with socat on PATH)',
-    async () => {
-      // Loopback up in a fresh network namespace — the only setup the
-      // case does, and ignored where `lo` is already up.
-      try {
-        execFileSync('ip', ['link', 'set', 'lo', 'up']);
-      } catch { /* already up, or no permission in this run */ }
+  const rootOnly = uid === undefined || uid !== 0 || !socatOnPath;
 
-      // A device name of its own, ≤ 15 characters, so it never meets a
-      // live `notis0`.
-      const device = `notist${process.pid % 1000}`;
-      const host = new FipsIpv6Host({
-        publicKey: OWN_XONLY,
-        device,
-        log: () => {},
-      });
-      const started = await host.start();
-      expect(started).toBe(true);
+  const readState = (device: string): string => {
+    try {
+      return readFileSync(`/sys/class/net/${device}/operstate`, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  };
+  const waitUp = async (device: string, what: string): Promise<void> => {
+    for (let i = 0; i < 50 && readState(device) !== 'up'; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(readState(device), what).toBe('up');
+  };
+  const deviceGone = (device: string): boolean => {
+    try {
+      execFileSync('ip', ['link', 'show', device], { stdio: 'pipe' });
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const loUp = (): void => {
+    try {
+      execFileSync('ip', ['link', 'set', 'lo', 'up']);
+    } catch { /* already up, or no permission in this run */ }
+  };
+  const delQuiet = (device: string): void => {
+    try {
+      execFileSync('ip', ['link', 'del', device], { stdio: 'pipe' });
+    } catch { /* already gone */ }
+  };
+  // A started host, its `socat` attached, pinged at an `fd00::/8` address
+  // that is not its own: the answer is Destination Unreachable; stop then
+  // leaves no device.
+  const pingCase = async (device: string, preMade: boolean): Promise<void> => {
+    loUp();
+    let host: FipsIpv6Host | null = null;
+    try {
+      if (preMade) execFileSync('ip', ['tuntap', 'add', 'mode', 'tun', 'dev', device]);
+      host = new FipsIpv6Host({ publicKey: OWN_XONLY, device, log: () => {} });
+      expect(await host.start()).toBe(true);
+      await waitUp(device, `socat never held ${device}`);
 
-      // A `fd00::/8` address that is not the host's own.
-      const target = 'fdee::1';
       let pingStatus: number | null = null;
       let pingOutput = '';
       try {
-        const { stdout, stderr } = await execFileAsync('ping', [
-          '-6',
-          '-c1',
-          '-W2',
-          target,
-        ]);
+        const { stdout, stderr } = await execFileAsync('ping', ['-6', '-c1', '-W2', 'fdee::1']);
         pingOutput = (stdout ?? '') + '\n' + (stderr ?? '');
         pingStatus = 0;
       } catch (err) {
@@ -1156,16 +1321,58 @@ describe('MESH_INTERFACE → FIPS: the TUN device really carries packets', () =>
       expect(pingOutput).toContain('Destination unreachable');
 
       await host.stop();
+      host = null;
+      expect(deviceGone(device)).toBe(true);
+    } finally {
+      if (host !== null) await host.stop();
+      delQuiet(device);
+    }
+  };
 
-      // `ip link show <device>` fails: the device is gone.
-      let linkShowFailed = false;
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  it.skipIf(rootOnly)(
+    'ping -6 into an fd00::/8 address other than the own answers with Destination Unreachable, and stop leaves no device (runs only as root with socat on PATH)',
+    () => pingCase(`notist${process.pid % 1000}`, false),
+  );
+
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  it.skipIf(rootOnly)(
+    'a persistent device of the name already on the box is replaced: start resolves true, ping -6 answers Destination Unreachable, and stop leaves no device (runs only as root with socat on PATH)',
+    () => pingCase(`notisl${process.pid % 1000}`, true),
+  );
+
+  // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+  it.skipIf(rootOnly)(
+    'a device a socat holds is left alone: start resolves false and the device is still there (runs only as root with socat on PATH)',
+    async () => {
+      loUp();
+      const device = `notish${process.pid % 1000}`;
+      const holderPort = 40000 + (process.pid % 20000);
+      execFileSync('ip', ['tuntap', 'add', 'mode', 'tun', 'dev', device]);
+      const holder = spawn(
+        'socat',
+        [
+          `TUN,tun-name=${device},tun-type=tun,iff-no-pi,iff-up`,
+          `UDP4-LISTEN:${holderPort},bind=127.0.0.1`,
+        ],
+        { stdio: 'ignore' },
+      );
+      const holderExited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
       try {
-        execFileSync('ip', ['link', 'show', device], { stdio: 'pipe' });
-      } catch {
-        linkShowFailed = true;
+        await waitUp(device, `the socat holder never held ${device}`);
+        const logs: string[] = [];
+        const host = new FipsIpv6Host({ publicKey: OWN_XONLY, device, log: (l) => logs.push(l) });
+        expect(await host.start()).toBe(false);
+        expect(logs.length).toBe(1);
+        expect(logs[0]).toContain(device);
+        expect(deviceGone(device)).toBe(false);
+      } finally {
+        try {
+          holder.kill('SIGTERM');
+        } catch { /* a holder that already exited */ }
+        await Promise.race([holderExited, new Promise((r) => setTimeout(r, 5000))]);
+        delQuiet(device);
       }
-      expect(linkShowFailed).toBe(true);
     },
   );
 });
-

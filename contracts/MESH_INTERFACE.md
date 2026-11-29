@@ -447,7 +447,7 @@ gateway stops there — the gateway's to carry.
 
 **A TUN device `socat` holds carries the packets.** The node makes the device `notis0`, persistent, with its mesh
 address, the MTU and a route for `fd00::/8`; `socat` attaches to it and moves its packets to and from the node over UDP
-on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced; a
+on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced, whatever ended that run: a device of that name no process holds — its operstate `down` — is deleted before the node makes its own, since `ip tuntap add` refuses an existing one, held or not (measured 2026-11-29: `ioctl(TUNSETIFF): Device or resource busy`; a held device reads `up`, an unheld one `down`, and any reading but `down` is taken as held); one a process holds is not the node's to take — the node prints one line naming it and runs without the IPv6 host, deleting nothing; a
 `socat` that exits is started again after a wait drawn as a node's retry is (→ The client's node list → "Retry"), the
 device and its address kept; stopping the node deletes the device. **`socat` ends with the node**: it runs under
 `setpriv --pdeathsig TERM`, so the kernel ends it when the node exits by any path — a `socat` the node outlived never
@@ -455,11 +455,21 @@ holds the device or a socket the node passed it (libjuice opens its sockets with
 after libp2p inherits them; measured 2026-11-28). The node needs `CAP_NET_ADMIN`, `socat` and util-linux's `setpriv`
 (`NODE_INTERFACE → The packaged node`).
 
+**A gateway reaches a restarted node again at its session rekeys.** A host behind a FIPS gateway reads a node that
+has restarted only once the gateway daemon's session to the node is renewed: the daemon keeps sending on the session the
+node's earlier run held until it rekeys — `node.rekey.after_secs`, ~120 s after the session was set up — and, measured
+2026-11-29 against the v0.5.3 daemon on the stage, replies resumed after its second rekey, not its first: 263 s after the
+restart.
+
 **The node listens for WebRTC-direct at its mesh address and announces it nowhere.** It listens at
 `[<mesh address>]:FIPS_IPV6_WEBRTC_PORT` with the certificate it uses at its other WebRTC-direct addresses; identify, the
 identity line and the DHT carry no address of its mesh address. A client behind a gateway reaches a pool address, not
 the node's, and learns the npub from the node's FIPS address (→ "A node's FIPS address is `/fips/<npub>/p2p/<peer
-id>`").
+id>`"). The port is the mesh listener's alone: `@libp2p/webrtc` opens one UDP listener per port for both address
+families, bound to the address of the first listen on that port, so a mesh listen on the port of another WebRTC-direct
+listen binds no socket at the mesh address (measured 2026-11-29 on notis.fun, its public listener at
+`64.176.70.50:9733`: a datagram to `[<mesh address>]:9733` refused). The node refuses `FIPS_IPV6=on` where its
+configuration binds UDP `FIPS_IPV6_WEBRTC_PORT` to anything else (`NODE_INTERFACE → Configuration`).
 
 **A failed IPv6 host never stops the node.** A refused `ip` command, a missing `socat` or no `CAP_NET_ADMIN`: the node
 prints one line naming it, removes what it made, and runs on with neither the IPv6 host nor its listener.
@@ -568,7 +578,7 @@ makes to either is a patch under `patches/`, as the libp2p patches are (→ Plac
 | `FIPS_IPV6_PORT` | `256` | the FSP port that carries IPv6 — the original FIPS daemon's |
 | `FIPS_IPV6_MTU` | `1280` | the node's TUN MTU — the IPv6 minimum, below which Linux takes IPv6 off an interface |
 | `FIPS_IPV6_PATH_MTU` | `1203` | the largest packet the node sends whole, a larger one leaving as fragments of at most this — the original FIPS daemon v0.5.3's largest on its default UDP link, measured 2026-11-28 |
-| `FIPS_IPV6_WEBRTC_PORT` | `9733` | the UDP port of the WebRTC-direct listener at the mesh address — the boxes' WebRTC-direct port, which a client dials at a `.fips` answer |
+| `FIPS_IPV6_WEBRTC_PORT` | `9734` | the UDP port of the WebRTC-direct listener at the mesh address, which a client dials at a `.fips` answer — one above the boxes' WebRTC-direct 9733 and below Linux's ephemeral range (32768–60999), so a listen on port 0 never takes it |
 | `FIPS_IPV6_CACHE_MAX` | `4096` | mesh addresses whose key a node holds — one per remote that reached it, ~82 bytes each, ~330 KB at the bound |
 
 These are local bounds and cadences, outside the constants register as the mesh's others are (`CONSTANTS → Scope`).
@@ -862,7 +872,7 @@ The mesh holds when every step of the eleven scenarios passes on what it measure
     resolves a node's `<npub>.fips` at the gateway, dials WebRTC-direct at the pool address it answers, and reads the
     node's answers byte for byte equal to its direct HTTP answers; a TCP connection from that host to the node's HTTP
     port at the pool address does not answer; with the node's `socat` killed, the host reads the node again once
-    `socat` is back (→ FIPS → "A TUN device `socat` holds carries the packets").
+    `socat` is back, and again once the node has restarted, within the gateway's second session rekey (→ FIPS → "A TUN device `socat` holds carries the packets", "A gateway reaches a restarted node again at its session rekeys").
 
 **Browsers.** Chromium and Firefox on default settings; Safari cannot run on the stage's machine and is recorded as
 untested. The mesh holds only where WebRTC-direct connects on defaults in both.

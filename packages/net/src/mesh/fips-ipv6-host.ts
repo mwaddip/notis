@@ -19,6 +19,7 @@
 import { execFile, spawn as realSpawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import dgram from 'node:dgram';
+import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 
@@ -83,6 +84,7 @@ export interface FipsIpv6HostOptions {
   readonly publicKey: Uint8Array;
   readonly device?: string;
   readonly run?: (cmd: string, args: readonly string[]) => Promise<void>;
+  readonly readOperstate?: (device: string) => Promise<string | null>;
   readonly spawn?: typeof import('node:child_process').spawn;
   readonly log?: (line: string) => void;
   readonly random?: () => number;
@@ -98,7 +100,10 @@ interface DatagramEvent {
 
 /**
  * MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
- * — the driver. `start()` runs the four `ip` commands and spawns `socat`;
+ * — the driver. `start()` reads the device's operstate: a device no process
+ * holds (`down`) is deleted, one a process holds makes `start()` answer
+ * `false` with nothing deleted; it then runs the four `ip` commands and
+ * spawns `socat`;
  * `attachNode(node)` wires the node's `datagram` event to the device and
  * the device's packets to `node.sendDatagram`; `stop()` tears it all
  * down. `start()` and `stop()` never throw (`MESH_INTERFACE → FIPS →
@@ -109,6 +114,7 @@ export class FipsIpv6Host {
   private readonly meshAddressBytes: Uint8Array;
   private readonly device: string;
   private readonly run: (cmd: string, args: readonly string[]) => Promise<void>;
+  private readonly readOperstate: (device: string) => Promise<string | null>;
   private readonly spawnFn: typeof import('node:child_process').spawn;
   private readonly log: (line: string) => void;
   private readonly random: () => number;
@@ -135,6 +141,7 @@ export class FipsIpv6Host {
     this.meshAddress = meshAddressText(this.meshAddressBytes);
     this.device = options.device ?? FIPS_IPV6_DEVICE;
     this.run = options.run ?? defaultRun;
+    this.readOperstate = options.readOperstate ?? defaultReadOperstate;
     this.spawnFn = options.spawn ?? realSpawn;
     this.log = options.log ?? ((line) => console.error('fips-ipv6: ' + line));
     this.random = options.random ?? Math.random;
@@ -188,10 +195,26 @@ export class FipsIpv6Host {
     }
     this.socatPort = socatPort;
 
-    const ipError = await this.runIpSequenceWithRecover();
-    if (ipError !== null) {
-      this.log(ipError);
-      await this.deleteDeviceQuiet();
+    // MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the
+    // packets": a device of the name no process holds (operstate `down`) is
+    // replaced; one a process holds is left alone and the host does not run.
+    let state: string | null;
+    try {
+      state = await this.readOperstate(this.device);
+    } catch {
+      state = null;
+    }
+    if (state !== null && state !== 'down') {
+      this.log(`device ${this.device} is held by a process; the IPv6 host does not run`);
+      await this.closeSocket();
+      this.socatPort = null;
+      return false;
+    }
+    if (state === 'down') await this.deleteDeviceQuiet();
+    const ip = await this.runIpSequence();
+    if (ip.error !== null) {
+      this.log(`${ip.error.name}: ${ip.error.message}`);
+      if (ip.made) await this.deleteDeviceQuiet();
       await this.closeSocket();
       this.socatPort = null;
       return false;
@@ -435,23 +458,11 @@ export class FipsIpv6Host {
     }, wait);
   }
 
-  private async runIpSequenceWithRecover(): Promise<string | null> {
-    const first = await this.runIpSequence();
-    if (first === null) return null;
-    if (first.name === 'tuntap add' && /file exists/i.test(first.message)) {
-      try {
-        await this.run('ip', ['link', 'del', this.device]);
-      } catch {
-        /* a device that is not there is fine */
-      }
-      const retry = await this.runIpSequence();
-      if (retry === null) return null;
-      return `${retry.name}: ${retry.message}`;
-    }
-    return `${first.name}: ${first.message}`;
-  }
-
-  private async runIpSequence(): Promise<{ name: string; message: string } | null> {
+  private async runIpSequence(): Promise<{
+    made: boolean;
+    error: { name: string; message: string } | null;
+  }> {
+    let made = false;
     const sequence: { name: string; args: string[] }[] = [
       { name: 'tuntap add', args: ['tuntap', 'add', 'mode', 'tun', 'dev', this.device] },
       {
@@ -468,10 +479,11 @@ export class FipsIpv6Host {
       try {
         await this.run('ip', args);
       } catch (err) {
-        return { name, message: (err as Error).message };
+        return { made, error: { name, message: (err as Error).message } };
       }
+      made = true;
     }
-    return null;
+    return { made, error: null };
   }
 
   private async reservePort(): Promise<number> {
@@ -522,6 +534,15 @@ function bindLoopbackEphemeral(socket: dgram.Socket): Promise<void> {
       resolve();
     });
   });
+}
+
+async function defaultReadOperstate(device: string): Promise<string | null> {
+  try {
+    return (await readFile(`/sys/class/net/${device}/operstate`, 'utf8')).trim();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 async function defaultRun(cmd: string, args: readonly string[]): Promise<void> {
