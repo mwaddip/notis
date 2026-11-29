@@ -2108,9 +2108,11 @@ class MeshClientImpl implements MeshClient {
         this.checkInProgress = null;
         // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one
         // check" — "a per-check map of admitted addresses feeding the
-        // gater's `nameAddrsOf`, cleared at the check's start and end".
-        // Clearing at the end holds the gater refusing a dial of an
-        // answered address between checks.
+        // gater's `nameAddrsOf`". Clearing at the end holds the gater
+        // refusing a dial of an answered address between checks; the
+        // map is empty at every `runCheck` entry too, since
+        // `fipsNamePass` is called only from `runCheck` and `runCheck`
+        // only from this chain, so each run ends on this `.finally`.
         this.nameAddrsPerCheck.clear();
         if (lookupDue) {
           // `runLocalLookup` is a background task: its own `addLocal`
@@ -2865,13 +2867,6 @@ class MeshClientImpl implements MeshClient {
   }
 
   private async runCheck(): Promise<void> {
-    // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
-    // "a per-check map of admitted addresses feeding the gater's
-    // `nameAddrsOf`, cleared at the check's start and end". The clear at
-    // the start keeps a check that skipped the `.fips` pass altogether
-    // from carrying an entry forward.
-    this.nameAddrsPerCheck.clear();
-
     // Snapshot ok/trailing before the check runs so `lastLeft` names
     // any node that leaves the set — the pre-dial itself may move a
     // node to retry, so the snapshot has to sit before phase 1.
