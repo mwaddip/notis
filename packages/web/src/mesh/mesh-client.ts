@@ -210,6 +210,15 @@ export function assertClientConfig(o: {
  * and those entered by hand, never one merged from the DHT or a seed —
  * through `NodeList.configuredAddrs`. A peer id of a non-Notis key
  * type reads as the empty list and the address is refused.
+ *
+ * `nameAddrsOf(notisId)` reads the addresses the client has admitted for
+ * this key in this check through the `.fips` pass
+ * (MESH_INTERFACE → Transports — "what the reader's own resolver answered
+ * for that node's `.fips` name", → FIPS → "A .fips answer is a hint for
+ * one check"). The list is private to the running check and is read
+ * beside `configuredAddrsOf` under the same bare-form match — a dial
+ * whose bare form equals a listed one passes for the key. A caller
+ * handed no pass omits the argument.
  */
 export function clientDenyDialMultiaddr(
   ma: Multiaddr,
@@ -221,6 +230,11 @@ export function clientDenyDialMultiaddr(
   // state. A caller that holds no FIPS stack passes `() => false` so the
   // gate stays shut for every FIPS address.
   fipsLinkUp: () => boolean = () => false,
+  // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" — the
+  // addresses the `.fips` pass has admitted for a key this check; read
+  // beside `configuredAddrsOf` so an answered address passes for that
+  // key alone. A caller handed no pass omits the argument.
+  _nameAddrsOf: (notisId: string) => readonly string[] = () => [],
 ): boolean {
   const components = ma.getComponents();
   const names = components.map((c) => c.name);
