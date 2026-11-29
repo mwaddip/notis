@@ -445,15 +445,23 @@ UDP link, answers its own host's larger ones with Packet Too Big and fragments n
 1200 bytes crossed a v0.5.3 gateway and reached its client whole. A client's own packet past 1203 bytes behind such a
 gateway stops there — the gateway's to carry.
 
+> ⚠ **AHEAD OF CODE (2026-11-29).** A device an earlier run left turns the next run's IPv6 host off (`ioctl(TUNSETIFF): Device or resource busy`): the lead below's replacement leads `@dagsocial/net`'s `fips-ipv6-host.ts`, and scenario 11's restart under "Acceptance" the stage's s11 (AU1, the mesh listener's port).
+
 **A TUN device `socat` holds carries the packets.** The node makes the device `notis0`, persistent, with its mesh
 address, the MTU and a route for `fd00::/8`; `socat` attaches to it and moves its packets to and from the node over UDP
-on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced; a
+on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced, whatever ended that run: a device of that name no process holds — its operstate `down` — is deleted before the node makes its own, since `ip tuntap add` refuses an existing one, held or not (measured 2026-11-29: `ioctl(TUNSETIFF): Device or resource busy`; a held device reads `up`, an unheld one `down`, and any reading but `down` is taken as held); one a process holds is not the node's to take — the node prints one line naming it and runs without the IPv6 host, deleting nothing; a
 `socat` that exits is started again after a wait drawn as a node's retry is (→ The client's node list → "Retry"), the
 device and its address kept; stopping the node deletes the device. **`socat` ends with the node**: it runs under
 `setpriv --pdeathsig TERM`, so the kernel ends it when the node exits by any path — a `socat` the node outlived never
 holds the device or a socket the node passed it (libjuice opens its sockets without close-on-exec, so a `socat` started
 after libp2p inherits them; measured 2026-11-28). The node needs `CAP_NET_ADMIN`, `socat` and util-linux's `setpriv`
 (`NODE_INTERFACE → The packaged node`).
+
+**A gateway reaches a restarted node again at its session rekeys.** A host behind a FIPS gateway reads a node that
+has restarted only once the gateway daemon's session to the node is renewed: the daemon keeps sending on the session the
+node's earlier run held until it rekeys — `node.rekey.after_secs`, ~120 s after the session was set up — and, measured
+2026-11-29 against the v0.5.3 daemon on the stage, replies resumed after its second rekey, not its first: 263 s after the
+restart.
 
 **The node listens for WebRTC-direct at its mesh address and announces it nowhere.** It listens at
 `[<mesh address>]:FIPS_IPV6_WEBRTC_PORT` with the certificate it uses at its other WebRTC-direct addresses; identify, the
@@ -866,7 +874,7 @@ The mesh holds when every step of the eleven scenarios passes on what it measure
     resolves a node's `<npub>.fips` at the gateway, dials WebRTC-direct at the pool address it answers, and reads the
     node's answers byte for byte equal to its direct HTTP answers; a TCP connection from that host to the node's HTTP
     port at the pool address does not answer; with the node's `socat` killed, the host reads the node again once
-    `socat` is back (→ FIPS → "A TUN device `socat` holds carries the packets").
+    `socat` is back, and again once the node has restarted, within the gateway's second session rekey (→ FIPS → "A TUN device `socat` holds carries the packets", "A gateway reaches a restarted node again at its session rekeys").
 
 **Browsers.** Chromium and Firefox on default settings; Safari cannot run on the stage's machine and is recorded as
 untested. The mesh holds only where WebRTC-direct connects on defaults in both.

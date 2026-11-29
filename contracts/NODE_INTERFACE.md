@@ -6013,6 +6013,15 @@ serve reads that never move and, as a miner, hold its window shut, since the win
 before `net.start()`: until `setChainView` is called the scheduler asks no peer anything, and a serve arm with no
 provider answers zero bytes (NET_INTERFACE → Sync Handler Registration).
 
+> ⚠ **AHEAD OF CODE (2026-11-29).** The SIGTERM and SIGINT handlers start `net.stop()` and exit before it resolves: the lead below leads `packages/node/src/index.ts` (AU1, the mesh listener's port).
+
+**The node stops its networking before it exits.** On SIGTERM or SIGINT the node stops its block creator and both HTTP
+listeners, waits for `net.stop()` to settle — however long it takes, the service manager's stop timeout the one bound
+(systemd's `TimeoutStopSec`, 90 s unless set) — then closes the store and exits 0; a `net.stop()` that rejects is logged
+and the exit follows, and a close that throws is logged and the node exits 1 — the exit follows whatever the teardown
+does. A teardown cut short leaves behind what net made outside the process — the IPv6 host's TUN device (MESH_INTERFACE
+→ FIPS → "A TUN device `socat` holds carries the packets"). A second signal while it waits exits at once, non-zero.
+
 Route handlers call `net.broadcastTx()` — and the block creator
 `net.broadcastOrderingBlock()` — after local processing to propagate new objects
 to peers. Broadcast calls are fire-and-forget — failures are logged but do
