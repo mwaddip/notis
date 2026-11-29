@@ -2156,7 +2156,7 @@ describe('verdictS12Lookup — the access node is looked up once per check, the 
       ],
     })).toBe('FAIL');
   });
-  it.fails('two lookups across two checks → PASS', () => {
+  it('two lookups across two checks → PASS', () => {
     expect(verdictS12Lookup({
       ...PASS,
       lookups: { count: 2, names: [NAME, NAME] },
@@ -2191,7 +2191,7 @@ describe('verdictS12Lookup — the access node is looked up once per check, the 
       fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'refused', addrs: [] } }],
     })).toBe('FAIL');
   });
-  it.fails('an event without a check number → FAIL', () => {
+  it('an event without a check number → FAIL', () => {
     expect(verdictS12Lookup({
       ...PASS,
       fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } }],
@@ -2322,13 +2322,13 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
   it('a lookup of the private name → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
   });
-  it.fails('priv1 reads fips one check after pub1 was reached → FAIL', () => {
+  it('priv1 reads fips one check after pub1 was reached → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, pub1ReachCheck: 1, privFipsCheck: 2 })).toBe('FAIL');
   });
-  it.fails('pub1ReachCheck null (pub1 never settled during the run) → FAIL', () => {
+  it('pub1ReachCheck null (pub1 never settled during the run) → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, pub1ReachCheck: null })).toBe('FAIL');
   });
-  it.fails('privFipsCheck null (priv1 never read transport fips during the run) → FAIL', () => {
+  it('privFipsCheck null (priv1 never read transport fips during the run) → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, privFipsCheck: null })).toBe('FAIL');
   });
 });
