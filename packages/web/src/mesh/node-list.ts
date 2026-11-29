@@ -185,7 +185,7 @@ export interface NodeEntry {
    * node list itself holds no transport state.
    */
   transport: MeshTransport | null;
-  path: 'direct' | 'relay' | null;
+  path: 'direct' | 'relay' | 'fips-name' | null;
   /**
    * MESH_INTERFACE → The client's node list → "A FIPS address is ranked
    * last" — "A node reached over FIPS is that node; its entry's

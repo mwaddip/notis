@@ -86,6 +86,13 @@ import {
 } from './node-list.js';
 import { tipEvent, type TipEvent } from './tip-events.js';
 import { readLocalIdentity, noNodeAnswered } from './local-lookup.js';
+import {
+  fipsNameOf,
+  ownCerthashes,
+  isMeshAnswer,
+  fipsNameDialAddr,
+} from './fips-name.js';
+import { REQUEST_TIMEOUT_MS } from '@dagsocial/node-reads';
 import { pickServer, orderServers, type OrderCandidate, type ReadNeed } from './server-pick.js';
 import { agreementCounts, type AgreementCounts, type AgreementEntry } from './agreement.js';
 import { stunServersFor } from './stun-list.js';
@@ -373,7 +380,7 @@ export interface Disagreement {
 export interface ClientState {
   nodeId: string | null;
   transport: MeshTransport | null;
-  path: 'direct' | 'relay' | null;
+  path: 'direct' | 'relay' | 'fips-name' | null;
   lastLeft: { nodeId: string; reason: string } | null;
   tip: { height: number; hash: string | null } | null;
   /**
@@ -488,7 +495,8 @@ export type MeshEvent =
   | MeshServingStreamEvent
   | MeshServingCallEvent
   | MeshLocalLookupEvent
-  | MeshFipsLinkEvent;
+  | MeshFipsLinkEvent
+  | MeshFipsNameEvent;
 
 /**
  * MESH_INTERFACE → The client's node list → "The client reports what it
@@ -531,7 +539,7 @@ export interface MeshConnectionEvent {
   peer: string;
   peerKind: 'notis' | 'peer-id';
   transport: MeshTransport | null;
-  path: 'direct' | 'relay' | null;
+  path: 'direct' | 'relay' | 'fips-name' | null;
   direction: 'inbound' | 'outbound';
   /**
    * MESH_INTERFACE → The client's node list → "A FIPS address is ranked
@@ -624,7 +632,7 @@ export interface MeshRequestEvent {
   connection?: {
     id: string;
     transport: MeshTransport | null;
-    path: 'direct' | 'relay' | null;
+    path: 'direct' | 'relay' | 'fips-name' | null;
   };
   head:
     | { ok: true; status: number; ms: number }
@@ -711,6 +719,31 @@ export interface MeshFipsLinkEvent {
 }
 
 /**
+ * MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name when
+ * nothing else reached it" / → "A .fips answer is a hint for one check" —
+ * a `.fips` lookup and its outcome. One event per lookup; the check the
+ * lookup ran in, the node whose `.fips` name it is, the name itself, and
+ * the duration on the client's monotonic clock.
+ *
+ * `answered` — the addresses the resolver returned that passed `isMeshAnswer`
+ * (inside `fd00::/8`) and reach the dial; `refused` — the addresses the
+ * resolver returned that `isMeshAnswer` refused, with `addrs` left empty
+ * where the resolver answered nothing; `failed` — the lookup threw or did
+ * not settle within `REQUEST_TIMEOUT_MS`, carrying the failure's message.
+ */
+export interface MeshFipsNameEvent {
+  kind: 'fips-name';
+  check: number;
+  nodeId: string;
+  name: string;
+  ms: number;
+  outcome:
+    | { result: 'answered'; addrs: string[] }
+    | { result: 'refused'; addrs: string[] }
+    | { result: 'failed'; message: string };
+}
+
+/**
  * MESH_INTERFACE → The client's node list → "The client reports what it
  * does" — `diagnostics()`'s answer. Each open connection — the peer,
  * the remote address, the direction, the transport, the path, whether
@@ -726,7 +759,7 @@ export interface MeshDiagnostics {
     remoteAddr: string;
     direction: 'inbound' | 'outbound';
     transport: MeshTransport | null;
-    path: 'direct' | 'relay' | null;
+    path: 'direct' | 'relay' | 'fips-name' | null;
     limited: boolean;
     ageMs: number;
     handshake:
@@ -835,6 +868,13 @@ export interface MeshClient {
    * `NodeList.configuredAddrs` on every dial.
    */
   configuredAddrs(notisId: string): readonly string[];
+  /**
+   * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+   * the addresses the `.fips` pass has admitted for `notisId` in the
+   * current check, or an empty list between checks and for a key the
+   * pass has not admitted. The gater reads this beside `configuredAddrs`.
+   */
+  nameAddrs(notisId: string): readonly string[];
   /**
    * MESH_INTERFACE → NAT → "A client's STUN list comes from the public
    * nodes it holds" — the ICE configuration the webRTC transport reads
@@ -991,6 +1031,18 @@ export interface StartMeshClientOptions {
    * emits no FIPS link event.
    */
   fips?: boolean;
+  /**
+   * MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name when
+   * nothing else reached it" — the lookup the client is handed. The Firefox
+   * extension passes one backed by `chrome.dns.resolve` with `disable_trr`;
+   * every other build omits the option and the client takes no `.fips`
+   * path. `resolve(name)` answers an address list — `name` is always
+   * `<npub>.fips`, as `fipsNameOf` reads it — and the pass holds every
+   * lookup under `REQUEST_TIMEOUT_MS`.
+   */
+  fipsNames?: {
+    resolve(name: string): Promise<readonly string[]>;
+  };
 }
 
 export async function startMeshClient(o: StartMeshClientOptions): Promise<MeshClient> {
@@ -1027,6 +1079,13 @@ export async function startMeshClient(o: StartMeshClientOptions): Promise<MeshCl
   const configuredHolder: { current: (notisId: string) => readonly string[] } = {
     current: () => [],
   };
+  // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+  // the per-check map of admitted dial addresses the `.fips` pass fills.
+  // The gater reads it beside `configuredAddrsOf`; a key with no
+  // admission answers an empty list.
+  const nameAddrsHolder: { current: (notisId: string) => readonly string[] } = {
+    current: () => [],
+  };
   // MESH_INTERFACE → FIPS → "A reader links when a node's every other
   // address failed" — a client started with `fips` runs a reader's FIPS
   // node; the stack is built before `createLibp2p` so the holder reads
@@ -1042,7 +1101,7 @@ export async function startMeshClient(o: StartMeshClientOptions): Promise<MeshCl
   const fipsLinkUp = (): boolean =>
     fipsStack !== null && fipsStack.link.linkPeers().length > 0;
   const denyDialMultiaddr = (ma: Multiaddr): boolean =>
-    clientDenyDialMultiaddr(ma, configuredHolder.current, fipsLinkUp);
+    clientDenyDialMultiaddr(ma, configuredHolder.current, fipsLinkUp, nameAddrsHolder.current);
 
   // NET_INTERFACE → The browser entry — `readerLibp2pOptions` carries
   // the browser transports, Noise, yamux, `identify`, `ping`, the
@@ -1087,6 +1146,10 @@ export async function startMeshClient(o: StartMeshClientOptions): Promise<MeshCl
   // live node list, so a hand-add or an update of the list is visible
   // to the next dial.
   configuredHolder.current = (notisId) => client.configuredAddrs(notisId);
+  // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+  // the gater reads the live map the `.fips` pass fills; a dial between
+  // checks reads an empty list and is refused.
+  nameAddrsHolder.current = (notisId) => client.nameAddrs(notisId);
   await client.start();
   return client;
 }
@@ -1355,6 +1418,30 @@ class MeshClientImpl implements MeshClient {
    */
   readonly fipsStack: FipsStack | null;
   /**
+   * MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name
+   * when nothing else reached it" — the lookup the start-time options
+   * hand in; `null` where the client was started without `fipsNames`
+   * and the `.fips` pass is skipped altogether.
+   */
+  private readonly fipsNames: {
+    resolve(name: string): Promise<readonly string[]>;
+  } | null;
+  /**
+   * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+   * the per-check map of admitted dial addresses, filled by the
+   * `.fips` pass and cleared at the start and the end of every check.
+   * The gater reads this through `nameAddrs(notisId)`.
+   */
+  private readonly nameAddrsPerCheck: Map<string, string[]> = new Map();
+  /**
+   * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+   * "its entry's transport reads `webrtc-direct` and its path
+   * `fips-name`, for the connection the pass opened". The set of
+   * connection ids the `.fips` pass opened; the classifier override
+   * reads it. Connection close clears its entry.
+   */
+  private readonly fipsNameConnIds: Set<string> = new Set();
+  /**
    * MESH_INTERFACE → FIPS — the function returned by
    * `stack.link.onLinkChange` subscription made at `start()`, called at
    * `stop()` so the client's `up`/`closed` event emitter is torn down
@@ -1375,6 +1462,7 @@ class MeshClientImpl implements MeshClient {
   ) {
     this.libp2p = node;
     this.fipsStack = fipsStack;
+    this.fipsNames = o.fipsNames ?? null;
     this.clock = clock;
     this.wallClock = wallClock;
     this.random = random;
@@ -1487,6 +1575,10 @@ class MeshClientImpl implements MeshClient {
       this.handshakeDone.delete(evt.detail.id);
       this.handshakeResults.delete(evt.detail.id);
       this.handshakeReasons.delete(evt.detail.id);
+      // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check"
+      // — "its path `fips-name`, for the connection the pass opened".
+      // The mark lives with the connection; close ends the entry.
+      this.fipsNameConnIds.delete(evt.detail.id);
       this.refreshTransportPathAndEmit();
     };
     // MESH_INTERFACE → Block gossip → "A block is checked before it is
@@ -1869,11 +1961,11 @@ class MeshClientImpl implements MeshClient {
       let connection: MeshRequestEvent['connection'] | undefined;
       if (picked !== null) {
         let transport: MeshTransport | null = null;
-        let path: 'direct' | 'relay' | null = null;
+        let path: 'direct' | 'relay' | 'fips-name' | null = null;
         try {
           const c = classifyConnectionAddr(picked.remoteAddr.toString(), this.libp2p.getConnections());
           transport = c.transport;
-          path = c.path;
+          path = this.fipsNameConnIds.has(picked.id) ? 'fips-name' : c.path;
         } catch { /* an address the classifier does not name reads as null */ }
         connection = { id: picked.id, transport, path };
       }
@@ -2014,6 +2106,12 @@ class MeshClientImpl implements MeshClient {
       )
       .finally(() => {
         this.checkInProgress = null;
+        // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one
+        // check" — "a per-check map of admitted addresses feeding the
+        // gater's `nameAddrsOf`, cleared at the check's start and end".
+        // Clearing at the end holds the gater refusing a dial of an
+        // answered address between checks.
+        this.nameAddrsPerCheck.clear();
         if (lookupDue) {
           // `runLocalLookup` is a background task: its own `addLocal`
           // runs `triggerImmediateCheck`, which schedules the next
@@ -2316,6 +2414,7 @@ class MeshClientImpl implements MeshClient {
         readMs: this.readMsMap,
         behindBy: this.behindByMap,
         fipsVia: this.currentFipsVia(),
+        isFipsNameConn: (id) => this.fipsNameConnIds.has(id),
       }),
       seated,
       anchor,
@@ -2359,11 +2458,11 @@ class MeshClientImpl implements MeshClient {
         if (!(e instanceof MeshKeyError)) throw e;
       }
       let transport: MeshTransport | null = null;
-      let path: 'direct' | 'relay' | null = null;
+      let path: 'direct' | 'relay' | 'fips-name' | null = null;
       try {
         const classified = classifyConnectionAddr(c.remoteAddr.toString(), conns);
         transport = classified.transport;
-        path = classified.path;
+        path = this.fipsNameConnIds.has(c.id) ? 'fips-name' : classified.path;
       } catch { /* an address the classifier does not name reads as null */ }
       const openedAtMs = this.connectionOpenedAt.get(c.id) ?? null;
       const ageMs = openedAtMs !== null ? Math.max(0, this.clock() - openedAtMs) : 0;
@@ -2638,6 +2737,10 @@ class MeshClientImpl implements MeshClient {
     return this.nodeList.configuredAddrs(notisId);
   }
 
+  nameAddrs(notisId: string): readonly string[] {
+    return this.nameAddrsPerCheck.get(notisId) ?? [];
+  }
+
   /**
    * MESH_INTERFACE → Block gossip → "A client that serves answers the
    * nodes it reads" — flip the client's serving setting. With no
@@ -2762,6 +2865,13 @@ class MeshClientImpl implements MeshClient {
   }
 
   private async runCheck(): Promise<void> {
+    // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+    // "a per-check map of admitted addresses feeding the gater's
+    // `nameAddrsOf`, cleared at the check's start and end". The clear at
+    // the start keeps a check that skipped the `.fips` pass altogether
+    // from carrying an entry forward.
+    this.nameAddrsPerCheck.clear();
+
     // Snapshot ok/trailing before the check runs so `lastLeft` names
     // any node that leaves the set — the pre-dial itself may move a
     // node to retry, so the snapshot has to sit before phase 1.
@@ -2832,7 +2942,18 @@ class MeshClientImpl implements MeshClient {
     // where a FIPS-addressed node is unreached and dial its FIPS
     // addresses through the link. `fipsPass` returns whether it dialled
     // any FIPS address this check, read at the check's end.
-    const fipsDialed = await this.fipsPass(dialled);
+    let fipsDialed = await this.fipsPass(dialled);
+    // MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name
+    // when nothing else reached it" — "Where the pass connected a node,
+    // the FIPS pass runs once more in the same check". Running after the
+    // FIPS pass the first time holds the anti-goal that a reader with any
+    // working path makes no lookup; a connection the `.fips` pass opens
+    // lets the second FIPS pass reach a private node through it.
+    const fipsNameConnected = await this.fipsNamePass(dialled);
+    if (fipsNameConnected) {
+      const fipsDialedAgain = await this.fipsPass(dialled);
+      fipsDialed = fipsDialed || fipsDialedAgain;
+    }
 
     // Phase 2: read each candidate's `/blocks/current` through the
     // timed fetch; its time to the body's end is the node's speed
@@ -4267,6 +4388,193 @@ class MeshClientImpl implements MeshClient {
     return dialedAny;
   }
 
+  /**
+   * MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name
+   * when nothing else reached it" / → "A .fips answer is a hint for one
+   * check" — the `.fips` pass after `fipsPass`. Candidates are the nodes
+   * in the per-check `dialled` map as `'failed'` or `'skipped'` that
+   * hold no open connection, are not blacklisted, and carry both a
+   * `fipsNameOf`-answered FIPS address and an `ownCerthashes`-answered
+   * WebRTC-direct address. Lookups run side by side under
+   * `REQUEST_TIMEOUT_MS`; an answer inside `fd00::/8` reaches a dial
+   * (`fd00::/8` alone, dialled at `FIPS_IPV6_WEBRTC_PORT` with the
+   * node's certhashes and peer id); an empty answer, a refused shape or
+   * a lookup that threw or timed out is reported and dials nothing.
+   * One dial per node, nodes one at a time; a connection the pass opens
+   * joins `fipsNameConnIds` so every path reading answers `'fips-name'`.
+   * A failure records with `nodeList.failure` alone — neither
+   * `recordAddrFailure` nor `wrongKey` sees a resolver answer. Answers
+   * are at a per-check `nameAddrsPerCheck` the gater reads through
+   * `nameAddrs(notisId)`. Returns `true` where the pass opened a
+   * connection to at least one candidate.
+   */
+  private async fipsNamePass(
+    dialled: ReadonlyMap<string, 'connected' | 'failed' | 'skipped'>,
+  ): Promise<boolean> {
+    if (this.fipsNames === null) return false;
+    const fipsNames = this.fipsNames;
+    interface Candidate {
+      entry: NodeEntry;
+      name: string;
+      certhashes: string[];
+      peerIdString: string;
+    }
+    const candidates: Candidate[] = [];
+    for (const e of this.nodeList.entries()) {
+      const d = dialled.get(e.notisId);
+      if (d !== 'failed' && d !== 'skipped') continue;
+      if (this.hasOpenConnection(e.notisId)) continue;
+      if (e.status === 'blacklisted') continue;
+      const name = fipsNameOf(e.addrs);
+      if (name === null) continue;
+      const peerIdString = toLibp2pPeerIdString(e.notisId);
+      const certhashes = ownCerthashes(e.addrs, peerIdString);
+      if (certhashes === null) continue;
+      candidates.push({ entry: e, name, certhashes, peerIdString });
+    }
+    if (candidates.length === 0) return false;
+
+    const checkNumber = this.state_.checks + 1;
+    // Each lookup under `REQUEST_TIMEOUT_MS`, side by side. A lookup
+    // that rejects, that returns a non-array, or that does not answer
+    // within the bound reads as `failed`; one whose array is empty
+    // reads as `refused` with no addresses.
+    const lookups = candidates.map(async (c): Promise<{
+      candidate: Candidate;
+      dialAddrs: string[];
+    }> => {
+      const startMs = this.clock();
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), REQUEST_TIMEOUT_MS);
+      });
+      let answered: readonly string[] | 'timeout' | Error;
+      try {
+        answered = await Promise.race([fipsNames.resolve(c.name), timeout]);
+      } catch (e) {
+        answered = e instanceof Error ? e : new Error(messageOf(e));
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+      const ms = this.clock() - startMs;
+      if (answered === 'timeout') {
+        this.emit({
+          kind: 'fips-name', check: checkNumber, nodeId: c.entry.notisId,
+          name: c.name, ms,
+          outcome: {
+            result: 'failed',
+            message: `lookup did not answer within ${REQUEST_TIMEOUT_MS} ms`,
+          },
+        });
+        return { candidate: c, dialAddrs: [] };
+      }
+      if (answered instanceof Error) {
+        this.emit({
+          kind: 'fips-name', check: checkNumber, nodeId: c.entry.notisId,
+          name: c.name, ms,
+          outcome: { result: 'failed', message: messageOf(answered) },
+        });
+        return { candidate: c, dialAddrs: [] };
+      }
+      if (!Array.isArray(answered)) {
+        this.emit({
+          kind: 'fips-name', check: checkNumber, nodeId: c.entry.notisId,
+          name: c.name, ms,
+          outcome: { result: 'failed', message: 'resolver answered a non-array' },
+        });
+        return { candidate: c, dialAddrs: [] };
+      }
+      const admitted: string[] = [];
+      const refused: string[] = [];
+      for (const a of answered) {
+        if (typeof a !== 'string') continue;
+        if (isMeshAnswer(a)) admitted.push(a);
+        else refused.push(a);
+      }
+      if (admitted.length === 0) {
+        this.emit({
+          kind: 'fips-name', check: checkNumber, nodeId: c.entry.notisId,
+          name: c.name, ms,
+          outcome: { result: 'refused', addrs: refused },
+        });
+        return { candidate: c, dialAddrs: [] };
+      }
+      const dialAddrs = admitted.map((a) => fipsNameDialAddr(a, c.certhashes, c.peerIdString));
+      this.nameAddrsPerCheck.set(c.entry.notisId, dialAddrs);
+      this.emit({
+        kind: 'fips-name', check: checkNumber, nodeId: c.entry.notisId,
+        name: c.name, ms,
+        outcome: { result: 'answered', addrs: admitted },
+      });
+      return { candidate: c, dialAddrs };
+    });
+    const results = await Promise.all(lookups);
+
+    // Dial each candidate's admitted addresses, one node at a time, as
+    // the FIPS pass dials.
+    let connectedAny = false;
+    for (const r of results) {
+      if (this.stopped) break;
+      if (r.dialAddrs.length === 0) continue;
+      const opened = await this.dialFipsNameAddresses(r.candidate.entry.notisId, r.dialAddrs);
+      if (opened !== null) connectedAny = true;
+    }
+    return connectedAny;
+  }
+
+  /**
+   * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+   * "A node's answers are dialled as one dial, each as
+   * `/ip6/<answer>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<h>/p2p/<id>`,
+   * under the deadline a dial of that many addresses gets". Called by
+   * `fipsNamePass` alone. Records the outcome with `nodeList.failure`
+   * for a failure — not `recordAddrFailure`, not `wrongKey` — so a
+   * resolver's lie cannot stand in for the node. A connection the dial
+   * opened joins `fipsNameConnIds`.
+   */
+  private async dialFipsNameAddresses(
+    id: string,
+    addrs: readonly string[],
+  ): Promise<Connection | null> {
+    const startMs = this.clock();
+    const multiaddrs = addrs.map((addr) => multiaddr(addr));
+    const wholeDialMs = Math.max(multiaddrs.length * DIAL_TIMEOUT_MS, PEER_DIAL_MIN_MS);
+    const signal = AbortSignal.timeout(wholeDialMs);
+    try {
+      const conn = await this.libp2p.dial(multiaddrs, { signal });
+      this.fipsNameConnIds.add(conn.id);
+      this.emit({
+        kind: 'dial', nodeId: id,
+        outcome: { result: 'connected' },
+        ms: this.clock() - startMs,
+      });
+      return conn;
+    } catch (e) {
+      const kind = classifyDialError(e);
+      const message = messageOf(e);
+      const stillHere = this.nodeList.entry(id);
+      if (stillHere && stillHere.status !== 'blacklisted') {
+        this.nodeList.failure(id, kind, message);
+        this.latestEventReason.set(id, message ? `failure: ${kind}: ${message}` : `failure: ${kind}`);
+      }
+      // The event carries the dialed addresses for visibility; neither
+      // `recordAddrFailure` nor `wrongKey` runs — a resolver's lie is
+      // evidence about the resolver, not the node's address list.
+      const addresses = addrs.map((a) => ({
+        addr: a,
+        kind,
+        message,
+        wrongKey: null,
+      }));
+      this.emit({
+        kind: 'dial', nodeId: id,
+        outcome: { result: 'failed', addresses, message },
+        ms: this.clock() - startMs,
+      });
+      return null;
+    }
+  }
+
   private hasOpenConnection(notisId: string): boolean {
     // `toLibp2pPeerIdString` throws only on a bad notisId; the ids here
     // come from `NodeList`, which refuses one at the door — so a throw
@@ -4296,7 +4604,7 @@ class MeshClientImpl implements MeshClient {
     const ma = conn.remoteAddr.toString();
     const { transport, path } = classifyConnectionAddr(ma, connections);
     this.state_.transport = transport;
-    this.state_.path = path;
+    this.state_.path = this.fipsNameConnIds.has(conn.id) ? 'fips-name' : path;
   }
 
   private refreshTransportPathAndEmit(): void {
@@ -4556,11 +4864,11 @@ class MeshClientImpl implements MeshClient {
       if (!(e instanceof MeshKeyError)) throw e;
     }
     let transport: MeshTransport | null = null;
-    let path: 'direct' | 'relay' | null = null;
+    let path: 'direct' | 'relay' | 'fips-name' | null = null;
     try {
       const c = classifyConnectionAddr(conn.remoteAddr.toString(), this.libp2p.getConnections());
       transport = c.transport;
-      path = c.path;
+      path = this.fipsNameConnIds.has(conn.id) ? 'fips-name' : c.path;
     } catch { /* an address the classifier does not name reads as null */ }
     // MESH_INTERFACE → The client's node list → "A FIPS address is ranked
     // last" — "A node reached over FIPS is that node; its entry's transport
@@ -4899,7 +5207,7 @@ export function classifyConnectionAddr(
   connections?: readonly Connection[],
 ): {
   transport: MeshTransport;
-  path: 'direct' | 'relay';
+  path: 'direct' | 'relay' | 'fips-name';
 } {
   const components = multiaddr(ma).getComponents();
   const names = components.map((c) => c.name);
@@ -5000,17 +5308,20 @@ export function decorateEntries(
     readonly readMs: ReadonlyMap<string, number>;
     readonly behindBy: ReadonlyMap<string, number | null>;
     readonly fipsVia?: string | null;
+    readonly isFipsNameConn?: (connId: string) => boolean;
   },
 ): NodeEntry[] {
   return entries.map((e) => {
     const expected = toLibp2pPeerIdString(e.notisId);
     const conn = pickConnectionForLabel(connections, expected);
     const fipsVia = metrics?.fipsVia ?? null;
+    const isFipsNameConn = metrics?.isFipsNameConn ?? ((): boolean => false);
     const base: NodeEntry = conn === null
       ? { ...e, transport: null, path: null, via: null }
       : (() => {
         const { transport, path } = classifyConnectionAddr(conn.remoteAddr.toString(), connections);
-        return { ...e, transport, path, via: transport === 'fips' ? fipsVia : null };
+        const livePath = isFipsNameConn(conn.id) ? 'fips-name' as const : path;
+        return { ...e, transport, path: livePath, via: transport === 'fips' ? fipsVia : null };
       })();
     if (metrics === undefined) return base;
     return {

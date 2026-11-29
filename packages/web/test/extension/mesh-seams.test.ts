@@ -72,6 +72,7 @@ function fakeClient(hooks: FakeClientHooks = {}): MeshClient {
     removeByHand: hooks.removeByHand ?? ((): void => {}),
     answer: (): void => {},
     configuredAddrs: () => [],
+    nameAddrs: () => [],
     iceConfiguration: () => ({ iceServers: [] }),
     diagnostics: () => ({ connections: [], gossip: { meshPeers: 0, directPeers: 0 }, iceServers: [] }),
     toRemember: () => ({ proof: null, nodes: [], dropped: [], answered: [], replace: false }),
