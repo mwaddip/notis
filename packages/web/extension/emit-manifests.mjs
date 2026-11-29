@@ -76,12 +76,15 @@ const chrome = {
 // the access point's plain-`http:` identity URL into an `https:` one —
 // Chrome's default is already `script-src 'self'` and the Chrome
 // manifest declares nothing.
+// `dns` is on Firefox alone, for the `.fips` name lookup; Chromium
+// stable has no `chrome.dns` to ask for.
 // The id and the `update_url` are constants of this overlay, the same in
 // every build: an installed copy reads the `update_url` it was installed
 // with and learns no other.
 // WEB_INTERFACE → The extension → "The manifest".
 const firefox = {
   ...tpl,
+  permissions: [...(tpl.permissions ?? []), 'dns'],
   background: { scripts: ['background.js'] },
   ...(contentScripts ? { content_scripts: contentScripts } : {}),
   ...(optionalHosts ? { optional_host_permissions: optionalHosts } : {}),

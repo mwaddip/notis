@@ -139,6 +139,14 @@ describe('emit-manifests — testnet bases', () => {
     expect('content_security_policy' in m.chrome).toBe(false);
   });
 
+  // WEB_INTERFACE → The extension → "Permissions and policy, the whole
+  // list" — "`storage` and `tabs`, and in Firefox's manifest alone `dns`,
+  // for a node's `.fips` name".
+  it('the firefox manifest asks for dns and the chrome manifest does not', () => {
+    expect(m.firefox.permissions).toEqual(['storage', 'tabs', 'dns']);
+    expect(m.chrome.permissions).toEqual(['storage', 'tabs']);
+  });
+
   m.cleanup();
 });
 

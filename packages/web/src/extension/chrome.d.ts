@@ -135,4 +135,19 @@ declare namespace chrome {
     // — the bridge does nothing in a private window.
     const inIncognitoContext: boolean;
   }
+
+  // WEB_INTERFACE → The extension → "The Firefox extension looks a node up by
+  // its .fips name" — Firefox offers `chrome.dns.resolve` under the `dns`
+  // permission the Firefox manifest asks for (→ "The manifest"). Chromium
+  // stable has none, so the value is absent for that build; every call site
+  // asks whether the value exists before using it.
+  namespace dns {
+    interface ResolveAnswer {
+      addresses: string[];
+      isTRR?: boolean;
+    }
+  }
+  const dns: {
+    resolve(name: string, flags: string[]): Promise<dns.ResolveAnswer>;
+  } | undefined;
 }
