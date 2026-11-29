@@ -2130,7 +2130,7 @@ describe('verdictS11Restart — a new socat PID appears and the probe equals the
   });
 });
 
-describe('verdictS12Lookup — the access node is looked up once by its name, the answer carries a pool address', () => {
+describe('verdictS12Lookup — the access node is looked up once per check, the answer carries a pool address', () => {
   const POOL = 'fd01::/112';
   const NAME = 'npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips';
   const PRIV_NAME = 'npub1xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzq0.fips';
@@ -2140,22 +2140,46 @@ describe('verdictS12Lookup — the access node is looked up once by its name, th
     pool: POOL,
     lookups: { count: 1, names: [NAME] },
     fipsNameEvents: [
-      { nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
+      { nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
     ],
   };
   it('one lookup, one pool-address answer → PASS', () => {
     expect(verdictS12Lookup(PASS)).toBe('PASS');
   });
-  it('two lookups of the access node\'s name → FAIL', () => {
-    expect(verdictS12Lookup({ ...PASS, lookups: { count: 2, names: [NAME, NAME] } })).toBe('FAIL');
+  it('two lookups in one check → FAIL', () => {
+    expect(verdictS12Lookup({
+      ...PASS,
+      lookups: { count: 2, names: [NAME, NAME] },
+      fipsNameEvents: [
+        { nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
+        { nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
+      ],
+    })).toBe('FAIL');
+  });
+  it.fails('two lookups across two checks → PASS', () => {
+    expect(verdictS12Lookup({
+      ...PASS,
+      lookups: { count: 2, names: [NAME, NAME] },
+      fipsNameEvents: [
+        { nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'failed', message: 'dial failed' } },
+        { nodeId: 'a'.repeat(64), name: NAME, check: 2, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
+      ],
+    })).toBe('PASS');
   });
   it('a lookup of the private node\'s name → FAIL', () => {
-    expect(verdictS12Lookup({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
+    expect(verdictS12Lookup({
+      ...PASS,
+      lookups: { count: 2, names: [NAME, PRIV_NAME] },
+      fipsNameEvents: [
+        { nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
+        { nodeId: 'b'.repeat(64), name: PRIV_NAME, check: 1, outcome: { result: 'answered', addrs: ['fd01::b0e2'] } },
+      ],
+    })).toBe('FAIL');
   });
   it('an address outside the pool → FAIL', () => {
     expect(verdictS12Lookup({
       ...PASS,
-      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'answered', addrs: ['fd02::1'] } }],
+      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'answered', addrs: ['fd02::1'] } }],
     })).toBe('FAIL');
   });
   it('no answered event for the access node\'s name → FAIL', () => {
@@ -2164,7 +2188,13 @@ describe('verdictS12Lookup — the access node is looked up once by its name, th
   it('a refused outcome in place of an answered one → FAIL', () => {
     expect(verdictS12Lookup({
       ...PASS,
-      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'refused', addrs: [] } }],
+      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, check: 1, outcome: { result: 'refused', addrs: [] } }],
+    })).toBe('FAIL');
+  });
+  it.fails('an event without a check number → FAIL', () => {
+    expect(verdictS12Lookup({
+      ...PASS,
+      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } }],
     })).toBe('FAIL');
   });
   it('a name not ending in .fips → FAIL', () => {
@@ -2258,7 +2288,7 @@ describe('verdictS12Probes — probes through the mesh client equal the access n
   });
 });
 
-describe('verdictS12Priv — the private node reads transport fips via the access node, its name never looked up', () => {
+describe('verdictS12Priv — the private node reads transport fips via the access node in the same check, its name never looked up', () => {
   const PUB1 = 'a'.repeat(64);
   const PRIV1 = 'b'.repeat(64);
   const NAME = 'npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips';
@@ -2271,15 +2301,17 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
     status: 'ok',
     privName: PRIV_NAME,
     lookups: { count: 1, names: [NAME] },
+    pub1ReachCheck: 1,
+    privFipsCheck: 1,
   };
-  it('transport fips, via the access node, status ok, no lookup of the private name → PASS', () => {
+  it('transport fips via the access node, status ok, the two first-observations in the same check → PASS', () => {
     expect(verdictS12Priv(PASS)).toBe('PASS');
   });
   it('transport webrtc-direct (reached directly instead of over FIPS) → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, transport: 'webrtc-direct' })).toBe('FAIL');
   });
   it('transport null (the private node was not reached in the run) → FAIL', () => {
-    expect(verdictS12Priv({ ...PASS, transport: null, status: 'new' })).toBe('FAIL');
+    expect(verdictS12Priv({ ...PASS, transport: null, status: 'new', privFipsCheck: null })).toBe('FAIL');
   });
   it('status retry → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, status: 'retry' })).toBe('FAIL');
@@ -2289,6 +2321,15 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
   });
   it('a lookup of the private name → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
+  });
+  it.fails('priv1 reads fips one check after pub1 was reached → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, pub1ReachCheck: 1, privFipsCheck: 2 })).toBe('FAIL');
+  });
+  it.fails('pub1ReachCheck null (pub1 never settled during the run) → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, pub1ReachCheck: null })).toBe('FAIL');
+  });
+  it.fails('privFipsCheck null (priv1 never read transport fips during the run) → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, privFipsCheck: null })).toBe('FAIL');
   });
 });
 
