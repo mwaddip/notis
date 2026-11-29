@@ -1119,3 +1119,47 @@ function parseGroupLocal(text) {
   if (!/^[0-9a-fA-F]+$/.test(text)) throw new Error(`group "${text}"`);
   return parseInt(text, 16);
 }
+
+// MESH_INTERFACE → Acceptance → "By its name" — scenario 12's five
+// verdicts carry their signatures ahead of the scenario that records
+// their measurements; each body throws until the scenario commit
+// writes the real check, so a case asserting PASS or FAIL lands red
+// and `it.fails` holds the shape. A `null`/`undefined`/`{}`
+// measurement reads `skipped` from here already, so the shared
+// top-of-file cases hold.
+//
+// MESH_INTERFACE → Acceptance → "By its name" — "it looks the public
+// node up once by its `.fips` name".
+export function verdictS12Lookup(m) {
+  if (missing(m)) return 'skipped';
+  throw new Error('verdictS12Lookup: the scenario commit writes the check');
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "reaches it at the
+// pool address with the path `fips-name`".
+export function verdictS12Reached(m) {
+  if (missing(m)) return 'skipped';
+  throw new Error('verdictS12Reached: the scenario commit writes the check');
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "reads its answers
+// byte for byte equal to its direct HTTP answers".
+export function verdictS12Probes(m) {
+  if (missing(m)) return 'skipped';
+  throw new Error('verdictS12Probes: the scenario commit writes the check');
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "reaches the private
+// node over FIPS through it in the same check, never looking the
+// private node up".
+export function verdictS12Priv(m) {
+  if (missing(m)) return 'skipped';
+  throw new Error('verdictS12Priv: the scenario commit writes the check');
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "the same client with
+// a direct path makes no lookup".
+export function verdictS12Direct(m) {
+  if (missing(m)) return 'skipped';
+  throw new Error('verdictS12Direct: the scenario commit writes the check');
+}

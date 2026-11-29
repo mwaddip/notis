@@ -43,6 +43,11 @@ import {
   verdictS11Filter,
   verdictS11Restart,
   verdictS11Reread,
+  verdictS12Lookup,
+  verdictS12Reached,
+  verdictS12Probes,
+  verdictS12Priv,
+  verdictS12Direct,
 } from '../stage/lib/verdicts.mjs';
 
 describe('skipped — missing measurement', () => {
@@ -87,6 +92,11 @@ describe('skipped — missing measurement', () => {
     ['verdictS11Filter', verdictS11Filter],
     ['verdictS11Restart', verdictS11Restart],
     ['verdictS11Reread', verdictS11Reread],
+    ['verdictS12Lookup', verdictS12Lookup],
+    ['verdictS12Reached', verdictS12Reached],
+    ['verdictS12Probes', verdictS12Probes],
+    ['verdictS12Priv', verdictS12Priv],
+    ['verdictS12Direct', verdictS12Direct],
   ];
   for (const [name, f] of verdicts) {
     it(`${name}: null → skipped`, () => {
@@ -2117,5 +2127,197 @@ describe('verdictS11Restart — a new socat PID appears and the probe equals the
     const m: Record<string, unknown> = { ...PASS };
     delete m['direct'];
     expect(verdictS11Restart(m)).toBe('FAIL');
+  });
+});
+
+describe('verdictS12Lookup — the access node is looked up once by its name, the answer carries a pool address', () => {
+  const POOL = 'fd01::/112';
+  const NAME = 'npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips';
+  const PRIV_NAME = 'npub1xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzq0.fips';
+  const PASS = {
+    name: NAME,
+    privName: PRIV_NAME,
+    pool: POOL,
+    lookups: { count: 1, names: [NAME] },
+    fipsNameEvents: [
+      { nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'answered', addrs: ['fd01::a0e2'] } },
+    ],
+  };
+  it.fails('one lookup, one pool-address answer → PASS', () => {
+    expect(verdictS12Lookup(PASS)).toBe('PASS');
+  });
+  it.fails('two lookups of the access node\'s name → FAIL', () => {
+    expect(verdictS12Lookup({ ...PASS, lookups: { count: 2, names: [NAME, NAME] } })).toBe('FAIL');
+  });
+  it.fails('a lookup of the private node\'s name → FAIL', () => {
+    expect(verdictS12Lookup({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
+  });
+  it.fails('an address outside the pool → FAIL', () => {
+    expect(verdictS12Lookup({
+      ...PASS,
+      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'answered', addrs: ['fd02::1'] } }],
+    })).toBe('FAIL');
+  });
+  it.fails('no answered event for the access node\'s name → FAIL', () => {
+    expect(verdictS12Lookup({ ...PASS, fipsNameEvents: [] })).toBe('FAIL');
+  });
+  it.fails('a refused outcome in place of an answered one → FAIL', () => {
+    expect(verdictS12Lookup({
+      ...PASS,
+      fipsNameEvents: [{ nodeId: 'a'.repeat(64), name: NAME, outcome: { result: 'refused', addrs: [] } }],
+    })).toBe('FAIL');
+  });
+  it.fails('a name not ending in .fips → FAIL', () => {
+    expect(verdictS12Lookup({ ...PASS, name: 'not-a-fips-name' })).toBe('FAIL');
+  });
+  it.fails('lookups missing → FAIL', () => {
+    const m: Record<string, unknown> = { ...PASS };
+    delete m['lookups'];
+    expect(verdictS12Lookup(m)).toBe('FAIL');
+  });
+});
+
+describe('verdictS12Reached — the access node reads transport webrtc-direct, path fips-name, its remote address inside the pool', () => {
+  const POOL = 'fd01::/112';
+  const NODE_ID = 'a'.repeat(64);
+  const PASS = {
+    nodeId: NODE_ID,
+    transport: 'webrtc-direct',
+    path: 'fips-name',
+    remoteAddr: '/ip6/fd01::a0e2/udp/9733/webrtc-direct/certhash/uEiC/p2p/12D3KooW',
+    pool: POOL,
+  };
+  it.fails('transport webrtc-direct, path fips-name, remote address inside the pool → PASS', () => {
+    expect(verdictS12Reached(PASS)).toBe('PASS');
+  });
+  it.fails('path direct (reached the access node directly instead of through the pool) → FAIL', () => {
+    expect(verdictS12Reached({ ...PASS, path: 'direct' })).toBe('FAIL');
+  });
+  it.fails('path relay → FAIL', () => {
+    expect(verdictS12Reached({ ...PASS, path: 'relay' })).toBe('FAIL');
+  });
+  it.fails('transport fips (reached over FIPS instead of webrtc-direct at the pool) → FAIL', () => {
+    expect(verdictS12Reached({ ...PASS, transport: 'fips' })).toBe('FAIL');
+  });
+  it.fails('remote address outside the pool → FAIL', () => {
+    expect(verdictS12Reached({
+      ...PASS,
+      remoteAddr: '/ip6/fd02::1/udp/9733/webrtc-direct/certhash/uEiC/p2p/12D3KooW',
+    })).toBe('FAIL');
+  });
+  it.fails('remote address without an /ip6/ component → FAIL', () => {
+    expect(verdictS12Reached({
+      ...PASS,
+      remoteAddr: '/ip4/127.0.0.1/udp/9733/webrtc-direct/certhash/uEiC/p2p/12D3KooW',
+    })).toBe('FAIL');
+  });
+  it.fails('remoteAddr null → FAIL', () => {
+    expect(verdictS12Reached({ ...PASS, remoteAddr: null })).toBe('FAIL');
+  });
+});
+
+describe('verdictS12Probes — probes through the mesh client equal the access node\'s direct HTTP answers', () => {
+  const NODE_ID = 'a'.repeat(64);
+  const PASS = {
+    nodeId: NODE_ID,
+    probes: [
+      { path: '/blocks/current',
+        direct: { sha256: 'ab'.repeat(32), bytes: 123 },
+        probe: { sha256: 'ab'.repeat(32), bytes: 123 } },
+      { path: '/nipopow/proof/24/20',
+        direct: { sha256: 'cd'.repeat(32), bytes: 4567 },
+        probe: { sha256: 'cd'.repeat(32), bytes: 4567 } },
+    ],
+  };
+  it.fails('two probes, every sha256 and bytes match → PASS', () => {
+    expect(verdictS12Probes(PASS)).toBe('PASS');
+  });
+  it.fails('sha256 mismatch on one probe → FAIL', () => {
+    const m = { ...PASS, probes: [{
+      ...PASS.probes[0]!,
+      probe: { sha256: 'ee'.repeat(32), bytes: 123 },
+    }, PASS.probes[1]!] };
+    expect(verdictS12Probes(m)).toBe('FAIL');
+  });
+  it.fails('bytes mismatch on one probe → FAIL', () => {
+    const m = { ...PASS, probes: [PASS.probes[0]!, {
+      ...PASS.probes[1]!,
+      probe: { sha256: 'cd'.repeat(32), bytes: 999 },
+    }] };
+    expect(verdictS12Probes(m)).toBe('FAIL');
+  });
+  it.fails('probes empty → FAIL', () => {
+    expect(verdictS12Probes({ ...PASS, probes: [] })).toBe('FAIL');
+  });
+  it.fails('a probe without its probe field → FAIL', () => {
+    expect(verdictS12Probes({ ...PASS, probes: [{
+      path: '/blocks/current',
+      direct: { sha256: 'ab'.repeat(32), bytes: 123 },
+      probe: null,
+    }] })).toBe('FAIL');
+  });
+});
+
+describe('verdictS12Priv — the private node reads transport fips via the access node, its name never looked up', () => {
+  const PUB1 = 'a'.repeat(64);
+  const PRIV1 = 'b'.repeat(64);
+  const NAME = 'npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips';
+  const PRIV_NAME = 'npub1xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzq0.fips';
+  const PASS = {
+    privNodeId: PRIV1,
+    pub1NodeId: PUB1,
+    transport: 'fips',
+    via: PUB1,
+    status: 'ok',
+    privName: PRIV_NAME,
+    lookups: { count: 1, names: [NAME] },
+  };
+  it.fails('transport fips, via the access node, status ok, no lookup of the private name → PASS', () => {
+    expect(verdictS12Priv(PASS)).toBe('PASS');
+  });
+  it.fails('transport webrtc-direct (reached directly instead of over FIPS) → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, transport: 'webrtc-direct' })).toBe('FAIL');
+  });
+  it.fails('transport null (the private node was not reached in the run) → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, transport: null, status: 'new' })).toBe('FAIL');
+  });
+  it.fails('status retry → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, status: 'retry' })).toBe('FAIL');
+  });
+  it.fails('via a key that is not the access node\'s → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, via: 'c'.repeat(64) })).toBe('FAIL');
+  });
+  it.fails('a lookup of the private name → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
+  });
+});
+
+describe('verdictS12Direct — a client with a direct path makes no lookup', () => {
+  const NODE_ID = 'a'.repeat(64);
+  const PASS = {
+    nodeId: NODE_ID,
+    transport: 'webrtc-direct',
+    path: 'direct',
+    lookups: { count: 0, names: [] },
+  };
+  it.fails('transport webrtc-direct, path direct, zero lookups → PASS', () => {
+    expect(verdictS12Direct(PASS)).toBe('PASS');
+  });
+  it.fails('a single lookup → FAIL', () => {
+    expect(verdictS12Direct({
+      ...PASS,
+      lookups: { count: 1, names: ['npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips'] },
+    })).toBe('FAIL');
+  });
+  it.fails('path fips-name (the client went through the pool instead of direct) → FAIL', () => {
+    expect(verdictS12Direct({ ...PASS, path: 'fips-name' })).toBe('FAIL');
+  });
+  it.fails('transport fips → FAIL', () => {
+    expect(verdictS12Direct({ ...PASS, transport: 'fips', path: null })).toBe('FAIL');
+  });
+  it.fails('lookups missing → FAIL', () => {
+    const m: Record<string, unknown> = { ...PASS };
+    delete m['lookups'];
+    expect(verdictS12Direct(m)).toBe('FAIL');
   });
 });

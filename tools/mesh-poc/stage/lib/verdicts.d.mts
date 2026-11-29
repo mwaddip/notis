@@ -39,3 +39,8 @@ export function verdictS11Probe(m: unknown): Verdict;
 export function verdictS11Filter(m: unknown): Verdict;
 export function verdictS11Restart(m: unknown): Verdict;
 export function verdictS11Reread(m: unknown): Verdict;
+export function verdictS12Lookup(m: unknown): Verdict;
+export function verdictS12Reached(m: unknown): Verdict;
+export function verdictS12Probes(m: unknown): Verdict;
+export function verdictS12Priv(m: unknown): Verdict;
+export function verdictS12Direct(m: unknown): Verdict;
