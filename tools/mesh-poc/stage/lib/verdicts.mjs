@@ -996,6 +996,39 @@ export function verdictS11Filter(m) {
   return 'PASS';
 }
 
+// MESH_INTERFACE → Acceptance → "Through a gateway" — "again once the
+// node has restarted" (→ FIPS → "A TUN device `socat` holds carries the
+// packets": a device an earlier run left is replaced, whatever ended
+// that run). Scenario 11 step 5: pub1's notis node is stopped and
+// restarted from its recorded entry, the device `notis0` is present
+// and UP in pub1's namespace, and the mesh read of `/blocks/current`
+// through the gateway equals the direct read byte for byte within the
+// scenario's re-read bound. Measurement:
+//   `{ pidBefore: number, pidAfter: number,
+//      device: { name: string, present: boolean, up: boolean },
+//      direct: { sha256: string, bytes: number },
+//      probeAfter: { sha256: string, bytes: number }|null,
+//      timeToEqualMs: number|null,
+//      attempts: [{ startedMs, durationMs, exitCode, tail }] }`
+// — `attempts` is a diagnostic field the verdict does not read.
+export function verdictS11Reread(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.pidBefore !== 'number') return 'FAIL';
+  if (typeof m.pidAfter !== 'number') return 'FAIL';
+  if (m.pidAfter === m.pidBefore) return 'FAIL';
+  if (m.device === null || typeof m.device !== 'object') return 'FAIL';
+  if (m.device.present !== true) return 'FAIL';
+  if (m.device.up !== true) return 'FAIL';
+  if (m.direct === null || typeof m.direct !== 'object') return 'FAIL';
+  if (typeof m.direct.sha256 !== 'string' || typeof m.direct.bytes !== 'number') return 'FAIL';
+  if (typeof m.timeToEqualMs !== 'number') return 'FAIL';
+  if (m.probeAfter === null || typeof m.probeAfter !== 'object') return 'FAIL';
+  if (typeof m.probeAfter.sha256 !== 'string' || typeof m.probeAfter.bytes !== 'number') return 'FAIL';
+  if (m.probeAfter.sha256 !== m.direct.sha256) return 'FAIL';
+  if (m.probeAfter.bytes !== m.direct.bytes) return 'FAIL';
+  return 'PASS';
+}
+
 // MESH_INTERFACE → Acceptance → "Through a gateway" — "with the node's
 // `socat` killed, the host reads the node again once `socat` is back".
 // Scenario 11 step 4: a new PID appears within the bound, and the

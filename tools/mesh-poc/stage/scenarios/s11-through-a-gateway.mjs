@@ -4,10 +4,11 @@
 // the pool address it answers, and reads the node's answers byte for byte
 // equal to its direct HTTP answers; a TCP connection from that host to the
 // node's HTTP port at the pool address does not answer; with the node's
-// `socat` killed, the host reads the node again once `socat` is back
+// `socat` killed, the host reads the node again once `socat` is back,
+// and again once the node has restarted
 // (→ FIPS → "A TUN device `socat` holds carries the packets")."
 //
-// Four sub-steps, in order:
+// Five sub-steps, in order:
 //   1. The gateway answers pub1's name. `dig AAAA <pub1's npub>.fips` at
 //      the gateway's DNS answers an address inside the pool. The pool is
 //      the gateway's `fips.yaml` `gateway.pool` (`fd01::/112`, v0.5.3's
@@ -40,20 +41,37 @@
 //      bound is `RETRY_BASE_MS` with 5 s of slack for `socat`'s own
 //      spawn — and the second probe equals the direct read on the first
 //      poll. `verdictS11Restart`.
+//   5. pub1 restarted — MESH_INTERFACE → FIPS → "A TUN device `socat`
+//      holds carries the packets" (a device an earlier run left is
+//      replaced, whatever ended that run): pub1's notis node is stopped
+//      (`stopTree` on its recorded PID) and restarted from its recorded
+//      entry (`restartFromEntry` with `pidsPath`, so `pids.json` names
+//      the new PID). The step waits until pub1's networking is up
+//      (`waitNetworkingUp` on its admin port), reads `ip -o link show
+//      notis0` in pub1's namespace (present and UP), reads
+//      `/blocks/current` direct, and reads it through the gateway again
+//      with `ipv6-client.mjs` within the gateway's second session
+//      rekey (`RESTART_REREAD_WAIT_MS`). The
+//      measurement names the old and new PIDs, the device line, the
+//      direct and mesh reads, and the time to the first equal read.
+//      `verdictS11Reread`.
 //
-// `finally`: `miner-steady` resumed as s9 and s10 do, anything the
-// scenario added removed, and the stage's default `config.json` written
-// back last.
+// `finally`: pub1 restarted if a step left it stopped (as s3's teardown
+// does), `miner-steady` resumed as s9 and s10 do, anything the scenario
+// added removed, and the stage's default `config.json` written back
+// last.
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { FaultLog } from '../lib/fault-log.mjs';
 import {
   verdictS11Resolve, verdictS11Probe, verdictS11Filter, verdictS11Restart,
+  verdictS11Reread,
 } from '../lib/verdicts.mjs';
 import { writeStageDefault } from '../lib/scenario-config.mjs';
 import {
   execIn, readDirect, findPid, signal, signalPid, leafPids, descendantPids,
+  stopTree, restartFromEntry, waitNetworkingUp,
 } from '../lib/measure.mjs';
 import { StepRecorder } from '../lib/step-recorder.mjs';
 import { extractNotisNpubFromMeshIdentity } from './s10-through-a-stranger.mjs';
@@ -78,6 +96,19 @@ const SOCAT_RESTART_WAIT_MS = RETRY_BASE_MS + 5_000;
 // The step-3 TCP dial: short-timeout so a refused or dropped dial
 // returns within 5 s (5 s is the contract's "does not answer within 5 s").
 const FILTER_DIAL_TIMEOUT_MS = 5_000;
+// The step-5 re-read bound: scenario-level time budget for the IPv6
+// client to read `/blocks/current` through the gateway equal to pub1's
+// direct read after pub1 restarts. The bound holds the gateway's second
+// session rekey after the restart — MESH_INTERFACE → FIPS → "A gateway
+// reaches a restarted node again at its session rekeys" — and two whole
+// client attempts: one client call waits 150 s, and
+// `CLIENT_ATTEMPT_TIMEOUT_MS` holds a whole call with a short pause
+// (`CLIENT_ATTEMPT_PAUSE_MS`) between the two. An attempt starts only
+// when its whole timeout fits the bound: 160 s + 3 s pause + 160 s is
+// 323 s, inside 330 s, so two attempts run and a third does not.
+const RESTART_REREAD_WAIT_MS = 330_000;
+const CLIENT_ATTEMPT_TIMEOUT_MS = 160_000;
+const CLIENT_ATTEMPT_PAUSE_MS = 3_000;
 
 const PROBE_PATHS = ['/blocks/current', '/nipopow/proof/24/20'];
 
@@ -87,6 +118,7 @@ export function describe() {
     'probes byte for byte, client reached pub1 at the pool address',
     'the filter — a TCP connection to pub1\'s HTTP port at the pool address does not answer',
     '`socat` comes back — a new PID appears and the probe equals the direct read',
+    'pub1 restarted — a new PID appears, notis0 is UP, and the probe equals the direct read',
   ];
 }
 
@@ -286,6 +318,7 @@ export function applyFaults(log, topology) {
   const dialCmd = `sudo ip netns exec ${lanNs} curl --connect-timeout 5 --max-time 6 -s -o /dev/null http://[<answer>]:${httpPort}/`;
   log.records.push(`[scenario:${NAME}:step3] ${dialCmd}`);
   log.records.push(`[scenario:${NAME}:step4] sudo ip netns exec ${pub1Ns} ps -eo pid,args | <pick socat for ${SOCAT_DEVICE}> → kill -KILL <pid>`);
+  log.records.push(`[scenario:${NAME}:step5] stopTree <notis:${ACCESS_HOST}> → restartFromEntry → sudo ip netns exec ${pub1Ns} ip -o link show ${SOCAT_DEVICE} → sudo ip netns exec ${lanNs} sudo -u <user> -- node <ipv6-client.mjs> <first-contact> --path /blocks/current`);
   log.records.push(`[fault:${NAME}:miner-steady-pause] kill -STOP <miner-steady-innermost-pids>`);
   log.records.push(`[fault:remove:${NAME}:miner-steady-pause] kill -CONT <miner-steady-innermost-pids>`);
   if (log.dryRun) {
@@ -293,6 +326,7 @@ export function applyFaults(log, topology) {
     process.stdout.write(`[scenario:${NAME}:step2] sudo ip netns exec ${lanNs} sudo -u <user> -- node ipv6-client.mjs …\n`);
     process.stdout.write(`[scenario:${NAME}:step3] ${dialCmd}\n`);
     process.stdout.write(`[scenario:${NAME}:step4] sudo ip netns exec ${pub1Ns} ps -eo pid,args | <pick socat for ${SOCAT_DEVICE}> → kill -KILL <pid>\n`);
+    process.stdout.write(`[scenario:${NAME}:step5] stopTree <notis:${ACCESS_HOST}> → restartFromEntry → sudo ip netns exec ${pub1Ns} ip -o link show ${SOCAT_DEVICE} → sudo ip netns exec ${lanNs} sudo -u <user> -- node ipv6-client.mjs …\n`);
     process.stdout.write(`[fault:${NAME}:miner-steady-pause] kill -STOP <miner-steady-innermost-pids>\n`);
     process.stdout.write(`[fault:remove:${NAME}:miner-steady-pause] kill -CONT <miner-steady-innermost-pids>\n`);
   }
@@ -337,6 +371,36 @@ function pub1NpubFromIdentity(identity) {
   return extractNotisNpubFromMeshIdentity(identity);
 }
 
+/**
+ * MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the
+ * packets" — read `device`'s presence and operstate inside `ns` via
+ * `ip -o link show <device>`. The operstate is the line's `state`
+ * field (`state UP`, `state DOWN`, `state UNKNOWN`); a held device
+ * reads `up` (the contract's word for it). A missing device reads
+ * `{ present: false, state: null, up: false }` from `ip`'s non-zero
+ * exit ("does not exist" / "Cannot find device" on stderr). Any
+ * other non-zero exit lands in `error`, so the caller FAILs its
+ * step with the error named rather than throwing out of it — the
+ * step recorder would otherwise catch the throw as FAIL with
+ * `{ error: <message> }` only, losing the rest of the measurement.
+ */
+function readNotisDevice(ns, device, user) {
+  try {
+    const buf = execIn(ns, ['ip', '-o', 'link', 'show', device], { user, timeoutMs: 8_000 });
+    const text = buf.toString('utf8');
+    const stateMatch = text.match(/\bstate\s+(UP|DOWN|UNKNOWN)\b/);
+    const state = stateMatch === null ? null : stateMatch[1];
+    const up = state === 'UP';
+    return { name: device, present: true, state, up };
+  } catch (err) {
+    const text = String(err?.capturedStderr ?? err?.message ?? err);
+    if (/does not exist|Cannot find device/i.test(text)) {
+      return { name: device, present: false, state: null, up: false };
+    }
+    return { name: device, present: false, state: null, up: false, error: text };
+  }
+}
+
 export async function run(ctx) {
   const log = new FaultLog({ dryRun: ctx.dryRun, scenario: NAME });
   const started = Date.now();
@@ -367,7 +431,9 @@ export async function run(ctx) {
     throw new Error(`s11: ${ACCESS_HOST} /mesh/identity carries no /fips/<npub>/p2p/<peer id>`);
   }
   const minerEntry = findPid(ctx.pids?.pids, 'miner-steady');
+  const pub1Entry = findPid(ctx.pids?.pids, `notis:${ACCESS_HOST}`);
   let pausedPids = [];
+  let pub1Stopped = false;
   const lanNs = `notismesh-${LAN_HOST}`;
   const pub1Ns = `notismesh-${ACCESS_HOST}`;
   const gatewayRow = ctx.topology.hosts[GATEWAY_HOST];
@@ -513,7 +579,127 @@ export async function run(ctx) {
       };
       return { verdict: verdictS11Restart(m), measurement: m };
     });
+
+    // --- Step 5: pub1 restarted — the host reads it through the gateway again ---
+    await rec.step(describe()[4], async () => {
+      if (typeof poolAnswer !== 'string') {
+        return { verdict: 'FAIL', measurement: { reason: 'step 1 did not answer with a pool address' } };
+      }
+      if (pub1Entry === null) {
+        return { verdict: 'FAIL', measurement: { reason: `pids.json has no notis:${ACCESS_HOST} entry` } };
+      }
+      const pidBefore = pub1Entry.pid;
+      // Set `pub1Stopped` ahead of `stopTree` so a throw after signalling
+      // still leaves the teardown to restart pub1.
+      pub1Stopped = true;
+      try {
+        const stopResult = await stopTree(pidBefore, { timeoutMs: 15_000 });
+        log.records.push(`[fault:${NAME}:stop-${ACCESS_HOST}-notis] stopTree tree=${stopResult.initialTree.join(',')} term=${stopResult.termSent.length} kill=${stopResult.killSent.length}`);
+      } catch (err) {
+        return { verdict: 'FAIL', measurement: { pidBefore, reason: `stopTree failed: ${err?.message ?? err}` } };
+      }
+      let pidAfter;
+      try {
+        pidAfter = restartFromEntry(pub1Entry, { pidsPath: ctx.pidsPath });
+        pub1Entry.pid = pidAfter;
+        pub1Stopped = false;
+      } catch (err) {
+        return { verdict: 'FAIL', measurement: { pidBefore, pidAfter: null, reason: `restartFromEntry failed: ${err?.message ?? err}` } };
+      }
+      try {
+        await waitNetworkingUp(`notismesh-${ACCESS_HOST}`, pub1HttpPort + 1, {
+          timeoutMs: 60_000,
+          user: ctx.invokingUser,
+        });
+      } catch (err) {
+        return { verdict: 'FAIL', measurement: { pidBefore, pidAfter, reason: `waitNetworkingUp failed: ${err?.message ?? err}` } };
+      }
+      const device = readNotisDevice(pub1Ns, SOCAT_DEVICE, ctx.invokingUser);
+      if (device.error !== undefined) {
+        return { verdict: 'FAIL', measurement: { pidBefore, pidAfter, device, reason: `ip -o link show ${SOCAT_DEVICE} failed: ${device.error}` } };
+      }
+      const directUrl = `http://127.0.0.1:${pub1HttpPort}/blocks/current`;
+      const direct = readDirect(pub1Ns, directUrl);
+      const firstContact = await firstContactMultiaddrFromIdentity(pub1Row, poolAnswer);
+      const argv = [
+        ctx.nodeBin, join(ctx.outDir, '..', 'lib', 'ipv6-client.mjs'),
+        '--notis-id', pub1Row.notisId,
+        '--first-contact', firstContact,
+        '--pool', POOL_PREFIX,
+        '--network', ctx.topology.network ?? 'devnet',
+        '--path', '/blocks/current',
+      ];
+      // Each client call gets its own full state wait plus slack
+      // (`CLIENT_ATTEMPT_TIMEOUT_MS`), so a call does not cut its own
+      // wait short.
+      const t0 = Date.now();
+      let probeAfter = null;
+      let timeToEqualMs = null;
+      const attempts = [];
+      const attemptFits = () =>
+        Date.now() - t0 + CLIENT_ATTEMPT_TIMEOUT_MS <= RESTART_REREAD_WAIT_MS;
+      while (attemptFits()) {
+        if (attempts.length > 0) {
+          await sleep(CLIENT_ATTEMPT_PAUSE_MS);
+          if (!attemptFits()) break;
+        }
+        const attemptStart = Date.now();
+        const startedMs = attemptStart - t0;
+        let exitCode = 0;
+        let tail = '';
+        let matched = false;
+        try {
+          const buf = execIn(lanNs, argv, { user: ctx.invokingUser, timeoutMs: CLIENT_ATTEMPT_TIMEOUT_MS });
+          const answer = JSON.parse(buf.toString('utf8'));
+          const probeRows = Array.isArray(answer?.probes) ? answer.probes : [];
+          const probeRow = probeRows.find((r) => r?.path === '/blocks/current') ?? null;
+          const latest = probeRow === null
+            ? null
+            : { sha256: probeRow.sha256 ?? null, bytes: probeRow.bytes ?? null };
+          probeAfter = latest;
+          if (latest !== null
+              && latest.sha256 === direct.sha256
+              && latest.bytes === direct.bytes) {
+            matched = true;
+          }
+        } catch (err) {
+          exitCode = typeof err?.status === 'number' ? err.status : -1;
+          const stderr = String(err?.capturedStderr ?? err?.message ?? err);
+          const lines = stderr.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+          tail = lines.length === 0 ? '' : lines[lines.length - 1];
+        }
+        attempts.push({ startedMs, durationMs: Date.now() - attemptStart, exitCode, tail });
+        if (matched) {
+          timeToEqualMs = Date.now() - t0;
+          break;
+        }
+      }
+      const m = {
+        pidBefore,
+        pidAfter,
+        device,
+        direct,
+        probeAfter,
+        timeToEqualMs,
+        attempts,
+      };
+      return { verdict: verdictS11Reread(m), measurement: m };
+    });
   } finally {
+    if (pub1Stopped && pub1Entry !== null) {
+      try {
+        const newPid = restartFromEntry(pub1Entry, { pidsPath: ctx.pidsPath });
+        pub1Entry.pid = newPid;
+        pub1Stopped = false;
+        await waitNetworkingUp(`notismesh-${ACCESS_HOST}`, pub1HttpPort + 1, {
+          timeoutMs: 60_000,
+          user: ctx.invokingUser,
+        });
+        log.records.push(`[fault:remove:${NAME}:stop-${ACCESS_HOST}-notis] restartFromEntry pid=${newPid}`);
+      } catch (err) {
+        process.stderr.write(`[s11 teardown] restart ${ACCESS_HOST}: ${err?.message ?? err}\n`);
+      }
+    }
     if (pausedPids.length > 0 && minerEntry !== null) {
       const treePids = [minerEntry.pid, ...descendantPids(minerEntry.pid)];
       for (const pid of treePids) {
