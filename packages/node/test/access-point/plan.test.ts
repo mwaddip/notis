@@ -3,6 +3,7 @@
 // decides what, if anything, has to be written into /etc/dagsocial/node.env.
 
 import { describe, it, expect } from 'vitest';
+import { FIPS_IPV6_WEBRTC_PORT } from '@dagsocial/net';
 import {
   chooseChannel,
   nodeEnvPlan,
@@ -91,5 +92,35 @@ describe('nodeEnvPlan', () => {
     expect(r.kind).toBe('refuse');
     if (r.kind !== 'refuse') throw new Error('wrong kind');
     expect(r.reason).toMatch(/public/i);
+  });
+
+  // NODE_INTERFACE → "`setup` turns a box into an access point, in order",
+  // the listen's port rule: the scan skips the mesh listener's
+  // FIPS_IPV6_WEBRTC_PORT as it skips a used one (MESH_INTERFACE → FIPS →
+  // "The node listens for WebRTC-direct at its mesh address and announces it
+  // nowhere"). The first case's input reads FIPS_IPV6_WEBRTC_PORT from
+  // @dagsocial/net; a change to either copy without the other turns it red.
+  //
+  // Last assertion at the base, for both cases:
+  //   AssertionError: expected 9734 to be 9735 // Object.is equality
+  it.fails('a private node whose MESH_LISTEN takes every UDP port from 9733 up to FIPS_IPV6_WEBRTC_PORT - 1 gets FIPS_IPV6_WEBRTC_PORT + 1', () => {
+    const addrs: string[] = [];
+    for (let p = 9733; p <= FIPS_IPV6_WEBRTC_PORT - 1; p++) {
+      addrs.push(`/ip4/0.0.0.0/udp/${p}/quic-v1`);
+    }
+    const text = `MESH_ROLE=private\nMESH_LISTEN=${addrs.join(',')}\n`;
+    const r = nodeEnvPlan(text, { meshPort: 9733 });
+    expect(r.kind).toBe('edit');
+    if (r.kind !== 'edit') throw new Error('wrong kind');
+    expect(r.meshUdpPort).toBe(FIPS_IPV6_WEBRTC_PORT + 1);
+  });
+
+  it.fails('a private node with UDP 9733 in use is given 9735, skipping the mesh listener\'s 9734', () => {
+    const text = 'MESH_ROLE=private\nMESH_LISTEN=/ip4/0.0.0.0/udp/9733/quic-v1\n';
+    const r = nodeEnvPlan(text, { meshPort: 9733 });
+    expect(r.kind).toBe('edit');
+    if (r.kind !== 'edit') throw new Error('wrong kind');
+    expect(r.meshUdpPort).toBe(9735);
+    expect(r.text).toContain('/ip4/0.0.0.0/udp/9735/webrtc-direct');
   });
 });

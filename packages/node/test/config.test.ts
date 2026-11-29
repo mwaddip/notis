@@ -1726,5 +1726,79 @@ describe('config', () => {
       expect(mesh['fipsIpv6']).toBe(true);
       expect(mesh['fipsPublic']).not.toBeUndefined();
     });
+
+    // NODE_INTERFACE → Configuration — the `FIPS_IPV6` row: refused where
+    // MESH_LISTEN, MESH_STUN or FIPS_UDP_LISTEN binds UDP port
+    // FIPS_IPV6_WEBRTC_PORT, the message naming the setting and its value
+    // (MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
+    // mesh address and announces it nowhere").
+    //
+    // Last assertion at the base, for each of the five refusal cases:
+    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
+    it.fails('FIPS_IPV6=on with a MESH_LISTEN /ip4 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
+      process.env['MESH_ROLE'] = 'public';
+      process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9734/webrtc-direct';
+      process.env['FIPS_IPV6'] = 'on';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "on" — MESH_LISTEN "/ip4/1.2.3.4/udp/9734/webrtc-direct" binds UDP 9734, the mesh address\'s WebRTC-direct port',
+      );
+    });
+
+    it.fails('FIPS_IPV6=on with a MESH_LISTEN /ip4 0.0.0.0 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
+      process.env['MESH_ROLE'] = 'private';
+      process.env['MESH_LISTEN'] = '/ip4/0.0.0.0/udp/9734/webrtc-direct';
+      process.env['FIPS_IPV6'] = 'on';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "on" — MESH_LISTEN "/ip4/0.0.0.0/udp/9734/webrtc-direct" binds UDP 9734, the mesh address\'s WebRTC-direct port',
+      );
+    });
+
+    it.fails('FIPS_IPV6=on with a MESH_LISTEN /ip6 :: UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
+      process.env['MESH_ROLE'] = 'public';
+      process.env['MESH_LISTEN'] = '/ip6/::/udp/9734/webrtc-direct';
+      process.env['FIPS_IPV6'] = 'on';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "on" — MESH_LISTEN "/ip6/::/udp/9734/webrtc-direct" binds UDP 9734, the mesh address\'s WebRTC-direct port',
+      );
+    });
+
+    it.fails('FIPS_IPV6=on with MESH_STUN on port 9734 is refused naming MESH_STUN', async () => {
+      process.env['MESH_ROLE'] = 'public';
+      process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9733/webrtc-direct';
+      process.env['MESH_STUN'] = '1.2.3.4:9734';
+      process.env['FIPS_IPV6'] = 'on';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "on" — MESH_STUN "1.2.3.4:9734" binds UDP 9734, the mesh address\'s WebRTC-direct port',
+      );
+    });
+
+    it.fails('FIPS_IPV6=on with FIPS_UDP_LISTEN on port 9734 is refused naming FIPS_UDP_LISTEN', async () => {
+      process.env['MESH_ROLE'] = 'public';
+      process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9733/webrtc-direct';
+      process.env['FIPS_PUBLIC'] = 'on';
+      process.env['FIPS_UDP_LISTEN'] = '[::]:9734';
+      process.env['FIPS_IPV6'] = 'on';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "on" — FIPS_UDP_LISTEN "[::]:9734" binds UDP 9734, the mesh address\'s WebRTC-direct port',
+      );
+    });
+
+    it('FIPS_IPV6=on with a TCP listen on 9734 beside a UDP /webrtc-direct listen on 9733 is accepted', async () => {
+      process.env['MESH_ROLE'] = 'public';
+      process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9733/webrtc-direct,/ip4/1.2.3.4/tcp/9734';
+      process.env['FIPS_IPV6'] = 'on';
+      const { loadConfig } = await import('../src/config.js');
+      const mesh = meshOf(loadConfig());
+      expect(mesh['fipsIpv6']).toBe(true);
+    });
+
+    it('FIPS_IPV6 unset leaves a UDP 9734 /webrtc-direct listen alone', async () => {
+      process.env['MESH_ROLE'] = 'public';
+      process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9734/webrtc-direct';
+      const { loadConfig } = await import('../src/config.js');
+      const mesh = meshOf(loadConfig());
+      expect(mesh['role']).toBe('public');
+      expect('fipsIpv6' in mesh).toBe(false);
+    });
   });
 });
