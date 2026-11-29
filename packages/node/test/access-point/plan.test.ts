@@ -77,7 +77,7 @@ describe('nodeEnvPlan', () => {
     );
   });
 
-  it('a private node with UDP 9733 in use picks 9734', () => {
+  it('a private node with UDP 9733 and TCP 9734 in use is given 9735', () => {
     const text =
       'MESH_ROLE=private\nMESH_LISTEN=/ip4/0.0.0.0/udp/9733/quic-v1,/ip4/0.0.0.0/tcp/9734\n';
     const r = nodeEnvPlan(text, { meshPort: 9733 });

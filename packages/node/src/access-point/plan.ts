@@ -48,9 +48,8 @@ export type NodeEnvPlan =
 const WEBRTC_LISTEN_RE = /^\/ip4\/0\.0\.0\.0\/udp\/(\d+)\/webrtc-direct(?:\/|$)/;
 
 // The mesh listener's UDP port (MESH_INTERFACE → FIPS → "The node listens
-// for WebRTC-direct at its mesh address and announces it nowhere"); held
-// to `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT` by a case in
-// plan.test.ts.
+// for WebRTC-direct at its mesh address and announces it nowhere");
+// equal to `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT`.
 const MESH_LISTENER_PORT = 9734;
 
 // Step 1's rule (NODE_INTERFACE → The access-point tool, step 1 of
