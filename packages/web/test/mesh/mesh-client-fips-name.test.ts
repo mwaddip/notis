@@ -367,6 +367,56 @@ describe('mesh client — .fips name pass', () => {
     expect(fipsNameDial![1]).toContain('/ip6/fd01::6/udp/9734/webrtc-direct/certhash/');
   }, 15_000);
 
+  it.fails('an answer carrying a malformed IPv6 beside an admitted one dials the admitted address alone', async () => {
+    // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+    // a malformed IPv6 is not an answer and neither reaches the dial nor
+    // stops the check.
+    const tip = await startTipServer({ status: 200, body: JSON.stringify({ height: 7, hash: 'b'.repeat(64) }) });
+    servers.push(tip.srv);
+    const target = makeIdentity();
+    const webrtcAddr = `/ip4/8.8.8.8/udp/9733/webrtc-direct/certhash/${CH_A}/p2p/${target.peerId}`;
+    const fipsAddr = `/fips/${target.npub}/p2p/${target.peerId}`;
+    const captured: MeshEvent[] = [];
+    const dialCalls: string[][] = [];
+    const client = await startMeshClient({
+      firstContact: [
+        { notisId: HEX64_API, addrs: [], api: tip.base },
+        { notisId: target.notisId, addrs: [webrtcAddr, fipsAddr] },
+      ],
+      network: 'devnet',
+      profile: PROFILE,
+      agentName: 'notis-mesh-fips-name',
+      resolve: resolveUnreachable,
+      fipsNames: {
+        resolve: async () => ['fd01:zz', 'fd01::5'],
+      },
+      events: (e) => captured.push(e),
+    });
+    clients.push(client);
+    Object.defineProperty(client.libp2p, 'dial', {
+      value: async (mas: unknown): Promise<unknown> => {
+        const arr = Array.isArray(mas) ? mas : [mas];
+        dialCalls.push(arr.map((m: unknown) => String(m)));
+        throw new Error('test: dial disabled');
+      },
+      writable: true,
+      configurable: true,
+    });
+    await client.check();
+    await waitFor(() => captured.some((e) => e.kind === 'fips-name'));
+    await waitFor(() => captured.some((e) => e.kind === 'check'));
+    const ev = captured.find((e): e is MeshFipsNameEvent => e.kind === 'fips-name')!;
+    expect(ev.outcome.result).toBe('answered');
+    if (ev.outcome.result === 'answered') expect(ev.outcome.addrs).toEqual(['fd01::5']);
+    const fipsNameDial = dialCalls.find((as) => as.every((a) => a.startsWith('/ip6/fd')));
+    expect(fipsNameDial).toBeDefined();
+    expect(fipsNameDial!).toEqual([
+      `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/${CH_A}/p2p/${target.peerId}`,
+    ]);
+    const checkEvents = captured.filter((e) => e.kind === 'check');
+    expect(checkEvents.length).toBeGreaterThanOrEqual(1);
+  }, 15_000);
+
   it('a lookup that does not settle is failed at REQUEST_TIMEOUT_MS', async () => {
     // Real timers at a raised per-case timeout — the client's REQUEST_TIMEOUT_MS
     // (10 s) is the ceiling; libp2p runs its own setTimeout chains that

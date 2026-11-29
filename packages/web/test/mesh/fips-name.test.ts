@@ -85,6 +85,12 @@ describe('isMeshAnswer', () => {
       expect(isMeshAnswer(a)).toBe(false);
     }
   });
+
+  it.fails('refuses a string that is not a well-formed IPv6 address', () => {
+    for (const a of ['fd01:zz', 'fd01::5::6', 'fd01:']) {
+      expect(isMeshAnswer(a)).toBe(false);
+    }
+  });
 });
 
 describe('fipsNameDialAddr', () => {
