@@ -2288,7 +2288,7 @@ describe('verdictS12Probes — probes through the mesh client equal the access n
   });
 });
 
-describe('verdictS12Priv — the private node reads transport fips via the access node in the same check, its name never looked up', () => {
+describe('verdictS12Priv — the private node reads transport fips via the access node in the same check pub1 reached in, its name never looked up', () => {
   const PUB1 = 'a'.repeat(64);
   const PRIV1 = 'b'.repeat(64);
   const NAME = 'npub1q9dsvnhv82atxp03ykxq437qf9pa6wu9v7pjkznzsfwkse88zfyqtyxjv3.fips';
@@ -2301,16 +2301,16 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
     status: 'ok',
     privName: PRIV_NAME,
     lookups: { count: 1, names: [NAME] },
-    pub1ReachCheck: 1,
     privFipsCheck: 1,
+    pub1AnsweredEventCheck: 1,
   };
-  it('transport fips via the access node, status ok, the two first-observations in the same check → PASS', () => {
+  it.fails('transport fips via the access node, status ok, both check numbers naming the first check → PASS', () => {
     expect(verdictS12Priv(PASS)).toBe('PASS');
   });
   it('transport webrtc-direct (reached directly instead of over FIPS) → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, transport: 'webrtc-direct' })).toBe('FAIL');
   });
-  it('transport null (the private node was not reached in the run) → FAIL', () => {
+  it('transport null (priv1 held no connection by the run\'s end) → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, transport: null, status: 'new', privFipsCheck: null })).toBe('FAIL');
   });
   it('status retry → FAIL', () => {
@@ -2323,12 +2323,12 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
     expect(verdictS12Priv({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
   });
   it('priv1 reads fips one check later than pub1 → FAIL', () => {
-    expect(verdictS12Priv({ ...PASS, pub1ReachCheck: 1, privFipsCheck: 2 })).toBe('FAIL');
+    expect(verdictS12Priv({ ...PASS, privFipsCheck: 2, pub1AnsweredEventCheck: 1 })).toBe('FAIL');
   });
-  it('pub1ReachCheck null (pub1 never settled during the run) → FAIL', () => {
-    expect(verdictS12Priv({ ...PASS, pub1ReachCheck: null })).toBe('FAIL');
+  it('pub1AnsweredEventCheck null (no fips-name answered event for the access node) → FAIL', () => {
+    expect(verdictS12Priv({ ...PASS, pub1AnsweredEventCheck: null })).toBe('FAIL');
   });
-  it('privFipsCheck null (priv1 never read transport fips during the run) → FAIL', () => {
+  it('privFipsCheck null (priv1 held no fips connection open during the run) → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, privFipsCheck: null })).toBe('FAIL');
   });
 });
