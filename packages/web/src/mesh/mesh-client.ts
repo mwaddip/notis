@@ -2107,8 +2107,8 @@ class MeshClientImpl implements MeshClient {
       .finally(() => {
         this.checkInProgress = null;
         // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one
-        // check" — "a per-check map of admitted addresses feeding the
-        // gater's `nameAddrsOf`". Clearing at the end holds the gater
+        // check" — "The answer passes the client's gater for that key
+        // in that check alone". Clearing at the end holds the gater
         // refusing a dial of an answered address between checks; the
         // map is empty at every `runCheck` entry too, since
         // `fipsNamePass` is called only from `runCheck` and `runCheck`
@@ -4520,8 +4520,9 @@ class MeshClientImpl implements MeshClient {
   /**
    * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
    * "A node's answers are dialled as one dial, each as
-   * `/ip6/<answer>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<h>/p2p/<id>`,
-   * under the deadline a dial of that many addresses gets". Called by
+   * `/ip6/<answer>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<the
+   * node's certificate hash>/p2p/<its peer id>`" … "under the deadline a
+   * dial of that many addresses gets". Called by
    * `fipsNamePass` alone. Records the outcome with `nodeList.failure`
    * for a failure — not `recordAddrFailure`, not `wrongKey` — so a
    * resolver's lie cannot stand in for the node. A connection the dial

@@ -132,8 +132,8 @@ describe("nodesBlock — the reach line of a FIPS connection", () => {
   });
 });
 
-// WEB_INTERFACE → The settings window → "The debug row" — "a node reached by
-// its `.fips` name reads `webrtc-direct · .fips`".
+// WEB_INTERFACE → The settings window → "The debug row" — "by its `.fips` name
+// `webrtc-direct · .fips`".
 describe("nodesBlock — a node reached by its .fips name", () => {
   it("reads webrtc-direct · .fips", async () => {
     const NODE_B = '68112eb3027cf9649a2ebc7f5caa48dbaf7fdb77ad3b1427176767ed2bf50d09';

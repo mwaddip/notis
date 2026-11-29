@@ -42,9 +42,8 @@
 import { Resolver } from 'node:dns/promises';
 import { fileURLToPath } from 'node:url';
 
-// MESH_INTERFACE → The client's node list → "A routed read goes to a
-// node its need allows" — the wait bound a scenario accepts for the
-// client's state to settle. The `.fips` pass dials under
+// MESH_INTERFACE → Acceptance, scenario 12 "By its name" — the wait
+// bound a scenario accepts for the client's state to settle. The `.fips` pass dials under
 // `REQUEST_TIMEOUT_MS`, the FIPS pass's second run dials one node
 // under its own deadline, and a tip reader runs on each. 150 s holds
 // three whole checks + four retries' whole upper bound + 30 s of
@@ -187,11 +186,11 @@ async function main() {
   // both. `behind` and `trailing` count as reached — the check named
   // a tip for that key over its transport.
   //
-  // MESH_INTERFACE → The client's node list → "A routed read goes to
-  // a node its need allows" — `state.checks` increments at a check's
-  // end. The transport is live-decorated as a connection opens, so
-  // the first poll that sees a node settled or reading its live
-  // transport reads the check that produced it. `pub1ReachCheck` is
+  // MESH_INTERFACE → The client's node list → "The client reports what
+  // it does" — `state.checks` increments at a check's end. The
+  // transport is live-decorated as a connection opens, so the first
+  // poll that sees a node settled or reading its live transport reads
+  // the check that produced it. `pub1ReachCheck` is
   // the first poll that saw the access node reached (status ok /
   // trailing / behind); `privFipsCheck` the first poll that saw the
   // private node's transport read `fips`.
