@@ -367,7 +367,7 @@ describe('mesh client — .fips name pass', () => {
     expect(fipsNameDial![1]).toContain('/ip6/fd01::6/udp/9734/webrtc-direct/certhash/');
   }, 15_000);
 
-  it.fails('an answer carrying a malformed IPv6 beside an admitted one dials the admitted address alone', async () => {
+  it('an answer carrying a malformed IPv6 beside an admitted one dials the admitted address alone', async () => {
     // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
     // a malformed IPv6 is not an answer and neither reaches the dial nor
     // stops the check.

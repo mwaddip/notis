@@ -86,23 +86,22 @@ export function ownCerthashes(
 
 /**
  * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" — "Only
- * an answer inside `fd00::/8` counts". True for an IPv6 address whose first
- * byte is `0xfd` (the ULA range), false for every other string: an IPv4
- * address, an IPv6 address outside `fd00::/8`, a zone-qualified IPv6
- * address (`%iface`), or anything that is not an IPv6 address literal at
- * all.
+ * an answer inside `fd00::/8` counts". True for an IPv6 address literal
+ * whose first 16 bits lie in `0xfd00`–`0xfdff` (the ULA range); false for
+ * every other string. The parse goes through `@multiformats/multiaddr`'s
+ * `/ip6/<addr>`, so a zone-qualified IPv6 address (`%iface`), an IPv4
+ * literal, an IPv6 string with two `::`, an incomplete hextet and anything
+ * else the multiaddr codec refuses answer false.
  */
 export function isMeshAnswer(addr: string): boolean {
   if (typeof addr !== 'string' || addr.length === 0) return false;
-  // Refuse a zone-id suffix (`%iface`) — a resolver that answers one has
-  // handed back something a bare `/ip6/` multiaddr cannot carry.
-  if (addr.includes('%')) return false;
-  // Refuse an IPv4 literal — a dot in the first four characters names an
-  // IPv4 address and no `fd00::/8` is reachable through one.
-  if (addr.includes('.')) return false;
-  // The ULA prefix begins with a hextet whose first byte is `0xfd`: a
-  // hextet of one to four hex digits whose numeric value lies in
-  // `0xfd00`–`0xfdff`.
+  try {
+    multiaddr(`/ip6/${addr}`);
+  } catch {
+    return false;
+  }
+  // The address parses as IPv6; the ULA prefix begins with a hextet whose
+  // first byte is `0xfd`.
   const m = /^([0-9a-fA-F]{1,4}):/.exec(addr);
   if (m === null) return false;
   const first = parseInt(m[1]!, 16);
