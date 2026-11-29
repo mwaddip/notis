@@ -75,7 +75,7 @@ describe('ownCerthashes', () => {
     ).toBeNull();
   });
 
-  it.fails('skips an own address with no certhash and answers the next own address\'s certhashes', () => {
+  it('skips an own address with no certhash and answers the next own address\'s certhashes', () => {
     expect(
       ownCerthashes(
         [`/ip4/1.2.3.4/udp/9733/webrtc-direct/p2p/${PEER_A}`],

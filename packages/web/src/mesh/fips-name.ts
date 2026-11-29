@@ -79,6 +79,7 @@ export function ownCerthashes(
       if (typeof c.value !== 'string') continue;
       hashes.push(c.value);
     }
+    if (hashes.length === 0) continue;
     return hashes;
   }
   return null;
