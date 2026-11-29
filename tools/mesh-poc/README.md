@@ -3,7 +3,7 @@
 A browser page reaches a Notis node's HTTP API **by the node's Ed25519 key**, over libp2p, from a
 handful of first-contact nodes and **no DNS name**. The mesh runs inside each devnet `@dagsocial/node` — the
 node answers the mesh endpoint from its own HTTP, byte for byte. The stage runs the whole
-machinery inside Linux network namespaces on one host and the eleven scenarios in
+machinery inside Linux network namespaces on one host and the twelve scenarios in
 `MESH_INTERFACE → Acceptance` drive it from the browser's side.
 
 ## Threat model
@@ -127,7 +127,7 @@ timeout 10m  pnpm -r build
 timeout  5m  pnpm --filter @dagsocial/mesh-poc page:build
 
 timeout 20m  pnpm --filter @dagsocial/mesh-poc stage:up
-timeout  2h  pnpm --filter @dagsocial/mesh-poc stage:run       # default order: s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11
+timeout  2h  pnpm --filter @dagsocial/mesh-poc stage:run       # default order: s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12
 timeout  1m  pnpm --filter @dagsocial/mesh-poc stage:report
 timeout  5m  pnpm --filter @dagsocial/mesh-poc stage:down
 ```
@@ -161,8 +161,8 @@ timeout  5m  pnpm --filter @dagsocial/mesh-poc stage:down
   every recorded PID is alive, and prints `stage up: <N> processes, <M> namespaces`. On
   failure it rolls back exactly what it created (SIGTERMs each recorded PID, deletes each
   namespace in reverse order, removes `/etc/netns/notismesh-*`).
-- **`stage:run [<name>...]`** runs the named scenarios in the order given (default: all eleven,
-  `s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11`). Writes `stage/out/scenarios/<name>.json` per scenario:
+- **`stage:run [<name>...]`** runs the named scenarios in the order given (default: all twelve,
+  `s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12`). Writes `stage/out/scenarios/<name>.json` per scenario:
   `{ scenario, startedAt, endedAt, steps, faults }`, each step `{ name, verdict, measurement,
   timeMs }`. **A step that times out or throws is `FAIL`; the scenario's faults are removed and
   the run goes on. A step that did not run reads `skipped`, never a pass.** Each scenario writes
@@ -218,7 +218,7 @@ only `stage/out/pids.json`** — every other file under `stage/out/` stays, for 
 over after a run; the next `stage:up` rotates the whole `stage/out/` directory to
 `stage/out.prev/` (replacing any older `.prev`) at its start.
 
-## The eleven scenarios
+## The twelve scenarios
 
 Each scenario's step list is `verdicts.mjs`'s rules in order. A `PASS` requires **positive
 evidence**: a vacuous read (no connection, no measurement) is never a pass. A step reads `skipped`
@@ -491,6 +491,48 @@ the daemon makes its session (the first packet can be lost while the daemon sets
 session), and the client's first dial over WebRTC-direct lands at that packet's expense. The
 wait bound accepts the loss; a step whose state never settles within the bound reports the
 daemon's log tail so a reader can see which pass failed.
+
+### s12 — By its name (`MESH_INTERFACE → Acceptance → "By its name"`)
+
+Five sub-steps on scenario 11's gateway: the `gateway` host and the `lanclient` host behind it
+(`2001:db8:1::/64`, gateway `::1`), with the gateway's pool `fd01::/112`. `lanclient` has no other
+path to any node and its lookup asks the gateway's LAN address, `2001:db8:1::1`. The client is
+`stage/lib/fips-name-client.mjs`, run in `notismesh-lanclient` for steps 1–4 and in
+`notismesh-browser` for step 5, each run under a 210 s outer timeout. `miner-steady`'s innermost
+processes are `SIGSTOP`ped as s11 does, so neither probe route's body moves between the client's
+read and the direct read, and are continued in `finally`, which also writes the stage's default
+`config.json` back.
+
+| # | Step | Pass condition | What breaks it |
+|---|---|---|---|
+| 1 | `pub1 looked up once by its name` | The events for `<pub1 npub>.fips` carry a check number each and no two share one — one lookup in each check that runs the `.fips` pass; at least one is `answered` with an address inside the pool; priv1's `.fips` name appears in no event and in no recorded lookup. Measures `name`, `privName`, `pool`, `lookups`, `fipsNameEvents`. `verdictS12Lookup`. | Two lookups of pub1's name in one check; no answer inside the pool; any lookup of priv1's name. |
+| 2 | `pub1 reached at the pool address` | pub1's entry reads transport `webrtc-direct`, path `fips-name`, and the client's remote address for pub1 carries an `/ip6/<addr>` inside the pool. Measures `nodeId`, `transport`, `path`, `remoteAddr`, `pool`. `verdictS12Reached`. | Another transport or path; a remote address outside the pool or with no `/ip6/` component. |
+| 3 | `probes byte for byte` | `/blocks/current` and `/nipopow/proof/24/20` read through the client's `fetch` equal pub1's direct HTTP answers by `sha256` and `bytes`. Measures `nodeId`, `probes` (each `path`, `direct`, `probe`). `verdictS12Probes`. | A probe that differs from the direct read, or that the client never made. |
+| 4 | `priv1 reached through pub1` | priv1's entry reads transport `fips` with `via` pub1 and status `ok`, `trailing` or `behind`; priv1's `.fips` name is absent from the lookups; `privFipsCheck` and `pub1AnsweredEventCheck` are both numbers and equal. Measures `privNodeId`, `pub1NodeId`, `transport`, `via`, `status`, `privName`, `lookups`, `privFipsCheck`, `pub1AnsweredEventCheck`, `completedChecks`. `verdictS12Priv`. | A transport other than `fips`; `via` not pub1; a lookup of priv1's name; the two check numbers unequal or missing. |
+| 5 | `a direct path makes no lookup` | The same client with the same seeds and lookup, run in `notismesh-browser`, reads pub1 at transport `webrtc-direct`, path `direct` (pub1's public WebRTC-direct address through natC), and records no lookup. Measures `nodeId`, `transport`, `path`, `lookups`. `verdictS12Direct`. | A lookup; a path other than `direct`. |
+
+**The client script.** `stage/lib/fips-name-client.mjs` is a Node client of the built mesh bundle
+(`@dagsocial/web/mesh`); it needs no browser. It is given pub1's WebRTC-direct address and `/fips/`
+address, and priv1's `/p2p-circuit/webrtc` relay address and `/fips/` address — all read from the
+`multiaddrs` in `identities.json` — as its first-contact entries, and starts `startMeshClient`
+with `fips: true`. With `--lookup`, its `fipsNames` seam resolves a name with `resolve6` of a
+`node:dns/promises` `Resolver` whose one server is the gateway's LAN address, records every name
+asked, and answers `[]` on a resolver error. It polls the client's state until pub1 and priv1 each
+read `ok`, `trailing` or `behind`, or 150 s pass, then reads each `--path` as
+`notis-mesh://<pub1 id><path>` through `client.fetch` and prints one JSON line:
+`lookups`, `nodes` (per node `status`, `transport`, `path`, `via`, `remoteAddr`),
+`fipsNameEvents`, `probes` (`path`, `status`, `bytes`, `sha256`), `privFipsCheck`,
+`pub1AnsweredEventCheck` and `completedChecks`. A throw, or a pub1 that has no transport at the
+bound, prints a JSON error line and exits 2.
+
+The two check numbers are event-ordered. `completedChecks` counts the client's `check` events, so
+the running check is `completedChecks + 1`. `privFipsCheck` is that number at the first
+`connection` `open` event for priv1 with transport `fips`; `pub1AnsweredEventCheck` is the `check`
+field of the first `fips-name` `answered` event for pub1. Step 4 holds them equal: priv1 is reached
+over the FIPS link in the same check that the `.fips` pass connected pub1.
+
+**What a tester reports:** the daemon's first packet may be lost while it makes its session, so a
+later check can look pub1's name up again; step 1 holds one lookup per check, not one in the run.
 
 ## Firefox by hand
 
