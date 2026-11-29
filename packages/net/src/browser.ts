@@ -178,6 +178,7 @@ export {
   FIPS_TCP_SEND_BUFFER_BYTES,
   FIPS_TCP_CONNECTIONS_PER_PEER,
   FIPS_READER_LINKS_MAX,
+  FIPS_IPV6_WEBRTC_PORT,
 } from './mesh/constants.js';
 // MESH_INTERFACE → FIPS → "A link rides a libp2p connection the two ends already hold"
 // — the link protocol and the libp2p-stream transport fips-ts uses.
