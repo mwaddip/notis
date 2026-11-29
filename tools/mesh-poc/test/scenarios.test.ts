@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FIPS_IPV6_WEBRTC_PORT } from '@dagsocial/net';
 import { buildPredicate } from '../stage/cdp.mjs';
 import * as s1 from '../stage/scenarios/s1-no-name.mjs';
 import * as s2 from '../stage/scenarios/s2-nat.mjs';
@@ -1930,6 +1931,18 @@ describe('s11 — firstContactMultiaddrFromIdentity', () => {
   it('a webrtc port out of range throws', () => {
     expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 0)).toThrow();
     expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 65_536)).toThrow();
+  });
+
+  // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
+  // mesh address and announces it nowhere" — the dialled multiaddr
+  // names net's FIPS_IPV6_WEBRTC_PORT, net's one source. The scenario
+  // reads the constant from @dagsocial/net and hands it in; the number
+  // is 9734.
+  it('the dialled multiaddr names net\'s FIPS_IPV6_WEBRTC_PORT (9734)', () => {
+    expect(FIPS_IPV6_WEBRTC_PORT).toBe(9734);
+    const addr = s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, FIPS_IPV6_WEBRTC_PORT);
+    expect(addr).toContain('/udp/9734/webrtc-direct');
+    expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/9734/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
   });
 });
 
