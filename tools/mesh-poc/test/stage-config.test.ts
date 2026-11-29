@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -1303,6 +1303,61 @@ describe('stage up --dry-run', () => {
     // changed to the root form by mistake).
     expect(strangerWait, strangerWait ?? '<no wait>').not.toMatch(/sudo ip netns exec /);
   }, 30_000);
+
+  // MESH_INTERFACE → Acceptance → "Through a gateway" / "Through a
+  // stranger" — the daemon control sockets must not depend on the
+  // repo checkout's depth: `SUN_LEN` caps a bind path at 108 bytes,
+  // and main's gate worktrees under `/tmp/claude-1000/…/wt-<rev>/`
+  // pushed a per-checkout `<repo>/tools/mesh-poc/stage/out/<host>/
+  // rundir/fips/control.sock` past that bound. A dry-run from a copy
+  // of the stage under a very long base path still reaches pub1's
+  // spawn line (and the gateway's), which it did not before, since
+  // the sockets live under `/tmp/notismesh/<host>/control.sock` —
+  // short, stable, path-independent.
+  it('a dry-run from a long-path checkout reaches pub1\'s spawn (socket paths stay under SUN_LEN)', () => {
+    // 180 bytes of base dir, plus `wt-<rev>` + the stage path, so the
+    // old per-checkout `rundir/fips/control.sock` would be well over
+    // 108 bytes. The test runs on a copy — the real repo is untouched.
+    const base = mkdtempSync(join(tmpdir(), 'deep-'.padEnd(180, 'a')));
+    try {
+      const stageCopy = join(base, 'tools', 'mesh-poc', 'stage');
+      cpSync(STAGE_DIR, stageCopy, {
+        recursive: true,
+        filter: (src) => !/[\\/]stage[\\/](out|out\.prev|cache)([\\/]|$)/.test(src),
+      });
+      // up.mjs imports `@dagsocial/*`, `@libp2p/*`, `@noble/curves`
+      // and others; Node walks up from `up.mjs` for `node_modules`.
+      // pnpm symlinks the direct deps into `tools/mesh-poc/node_modules/`
+      // (per the workspace layout), so the symlink goes at the copy's
+      // own `tools/mesh-poc/node_modules`.
+      symlinkSync(join(PACKAGE_ROOT, 'node_modules'), join(stageCopy, '..', 'node_modules'));
+      const upCopy = join(stageCopy, 'up.mjs');
+      const res = spawnSync(process.execPath, [upCopy, '--dry-run'], {
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      // `up.mjs` exits 0 on a clean dry-run; the socket paths now stay
+      // under `SUN_LEN`, so the pre-fix `[failure] controlSocketPath is
+      // N bytes, over SUN_LEN (108): …` is gone and every planned step
+      // is printed, pub1's spawn among them.
+      expect(res.status, `exit (stderr: ${res.stderr})`).toBe(0);
+      expect(res.stdout, 'pub1 spawn line present').toMatch(/\[spawn:notis:pub1\]/);
+      expect(res.stdout, 'fips:gateway-daemon spawn line present').toMatch(/\[spawn:fips:gateway-daemon\]/);
+      expect(res.stdout, 'no SUN_LEN failure').not.toMatch(/\[failure\].*SUN_LEN/);
+      // The socket paths that landed in the recorded `[wait]` lines
+      // stay under the bound — the actual check `SUN_LEN` walls.
+      const gwWait = res.stdout.split('\n').find((l) => /\[wait\] fips:gateway-daemon/.test(l));
+      const strWait = res.stdout.split('\n').find((l) => /\[wait\] fips:stranger/.test(l));
+      expect(gwWait, 'gateway wait recorded').toBeDefined();
+      expect(strWait, 'stranger wait recorded').toBeDefined();
+      const gwSock = gwWait!.match(/-s (\S+)/)?.[1] ?? '';
+      const strSock = strWait!.match(/-s (\S+)/)?.[1] ?? '';
+      expect(gwSock.length, `gateway socket path "${gwSock}" under SUN_LEN`).toBeLessThanOrEqual(108);
+      expect(strSock.length, `stranger socket path "${strSock}" under SUN_LEN`).toBeLessThanOrEqual(108);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 // MESH_INTERFACE → Acceptance — "each host one devnet `@dagsocial/node` run

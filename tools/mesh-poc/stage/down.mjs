@@ -239,8 +239,16 @@ for (const ns of namespacesToRemove) {
 // namespace delete above removes everything else, but `/run/fips/`
 // lives on the host — remove the sockets here, and `rmdir` the
 // directory when it is empty (`rmdir` refuses a non-empty directory,
-// so an operator's own file left there is kept).
-run('sudo', ['rm', '-f', '/run/fips/gateway.sock', '/run/fips/control.sock'], { privileged: true, allowFail: true });
+// so an operator's own file left there is kept). The stage's own
+// daemon sockets live under `/tmp/notismesh/<host>/` (short, stable,
+// SUN_LEN-safe); the gateway daemon's run dir is root-owned, the
+// stranger's is user-owned, so each is removed with the matching
+// privilege.
+run('sudo', ['rm', '-f', '/run/fips/gateway.sock', '/run/fips/control.sock', '/tmp/notismesh/gateway/control.sock'], { privileged: true, allowFail: true });
+run('rm', ['-f', '/tmp/notismesh/stranger/control.sock'], { allowFail: true });
+run('sudo', ['sh', '-c', 'rmdir /tmp/notismesh/gateway 2>/dev/null || true'], { privileged: true, allowFail: true });
+run('sh', ['-c', 'rmdir /tmp/notismesh/stranger 2>/dev/null || true'], { allowFail: true });
+run('sh', ['-c', 'rmdir /tmp/notismesh 2>/dev/null || true'], { allowFail: true });
 run('sudo', ['sh', '-c', 'rmdir /run/fips 2>/dev/null || true'], { privileged: true, allowFail: true });
 
 if (!dryRun) {

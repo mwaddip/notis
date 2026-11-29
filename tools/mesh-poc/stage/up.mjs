@@ -49,6 +49,16 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = dirname(HERE);
 const REPO_ROOT = dirname(dirname(PACKAGE_ROOT));
 const OUT_DIR = join(HERE, 'out');
+// MESH_INTERFACE → Acceptance → "Through a gateway" / "Through a
+// stranger" — both daemons' UNIX control sockets live under a short
+// directory of the stage's own, not under the repo checkout. The
+// kernel's `SUN_LEN` (108 bytes) rules the socket path, and a deep
+// checkout (main's worktrees under `/tmp/claude-1000/…/wt-<rev>/`)
+// pushes a `<repo>/tools/mesh-poc/stage/out/<host>/rundir/fips/
+// control.sock` past that bound. One stage per machine is the
+// invariant the `notismesh-*` namespace names already carry, so
+// `/tmp/notismesh/<host>/control.sock` is at most 42 bytes.
+const SOCKET_ROOT = '/tmp/notismesh';
 const CACHE_DIR = join(HERE, 'cache');
 const TOPOLOGY_PATH = join(HERE, 'topology.json');
 
@@ -538,18 +548,39 @@ function teardown(cause) {
   // bind. Remove the socket and `rmdir` the directory when empty
   // (`rmdir` refuses a non-empty directory, so an operator's own file
   // left there is kept). `down.mjs` runs the same two lines on an
-  // ordinary teardown.
-  const sockLine = `[privileged] sudo rm -f /run/fips/gateway.sock /run/fips/control.sock`;
-  const dirLine = `[privileged] sudo sh -c 'rmdir /run/fips 2>/dev/null || true'`;
-  log.records.push(sockLine, dirLine);
-  process.stdout.write(sockLine + '\n');
-  process.stdout.write(dirLine + '\n');
+  // ordinary teardown. The stage's own `/tmp/notismesh/<host>/` dirs
+  // and their sockets are removed by the same shape — the gateway's
+  // under sudo (root-owned), the stranger's as the invoking user.
+  const sockLine = `[privileged] sudo rm -f /run/fips/gateway.sock /run/fips/control.sock /tmp/notismesh/gateway/control.sock`;
+  const userSockLine = `rm -f /tmp/notismesh/stranger/control.sock`;
+  const gatewayDirLine = `[privileged] sudo sh -c 'rmdir /tmp/notismesh/gateway 2>/dev/null || true'`;
+  const strangerDirLine = `sh -c 'rmdir /tmp/notismesh/stranger 2>/dev/null || true'`;
+  const rootDirLine = `sh -c 'rmdir /tmp/notismesh 2>/dev/null || true'`;
+  const runFipsDirLine = `[privileged] sudo sh -c 'rmdir /run/fips 2>/dev/null || true'`;
+  for (const l of [sockLine, userSockLine, gatewayDirLine, strangerDirLine, rootDirLine, runFipsDirLine]) {
+    log.records.push(l);
+    process.stdout.write(l + '\n');
+  }
   if (!dryRun) {
     try {
-      execFileSync('sudo', ['rm', '-f', '/run/fips/gateway.sock', '/run/fips/control.sock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      execFileSync('sudo', ['rm', '-f', '/run/fips/gateway.sock', '/run/fips/control.sock', '/tmp/notismesh/gateway/control.sock'], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (teardownErr) {
       process.stderr.write(`teardown: sudo rm -f /run/fips/*.sock failed: ${decodeTeardownStderr(teardownErr) || teardownErr.message}\n`);
     }
+    try {
+      execFileSync('rm', ['-f', '/tmp/notismesh/stranger/control.sock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (teardownErr) {
+      process.stderr.write(`teardown: rm -f /tmp/notismesh/stranger/control.sock failed: ${decodeTeardownStderr(teardownErr) || teardownErr.message}\n`);
+    }
+    try {
+      execFileSync('sudo', ['sh', '-c', 'rmdir /tmp/notismesh/gateway 2>/dev/null || true'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch { /* best effort */ }
+    try {
+      execFileSync('sh', ['-c', 'rmdir /tmp/notismesh/stranger 2>/dev/null || true'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch { /* best effort */ }
+    try {
+      execFileSync('sh', ['-c', 'rmdir /tmp/notismesh 2>/dev/null || true'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch { /* best effort */ }
     try {
       execFileSync('sudo', ['sh', '-c', 'rmdir /run/fips 2>/dev/null || true'], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (teardownErr) {
@@ -780,10 +811,14 @@ let strangerYamlPath = null;
 
 if (strangerHost !== undefined) {
   strangerDir = join(OUT_DIR, 'stranger');
-  strangerRunDir = join(strangerDir, 'rundir');
+  // The stranger's run directory holds its control socket; the
+  // directory is `/tmp/notismesh/stranger/`, owned by the invoking
+  // user (the stranger daemon runs as the user). The path stays
+  // whatever the repo checkout's depth is.
+  strangerRunDir = join(SOCKET_ROOT, 'stranger');
   strangerYamlPath = join(strangerDir, 'fips.yaml');
   const strangerPubPath = join(strangerDir, 'fips.pub');
-  const strangerSockPath = join(strangerRunDir, 'fips', 'control.sock');
+  const strangerSockPath = join(strangerRunDir, 'control.sock');
   const strangerArchive = join(CACHE_DIR, `fips-${FIPS_VERSION}-linux-x86_64.tar.gz`);
   const strangerInnerDir = join(CACHE_DIR, FIPS_INNER_DIR);
   const fipsBin = join(strangerInnerDir, 'fips');
@@ -805,9 +840,10 @@ if (strangerHost !== undefined) {
   // so it reads the same key file. The daemon's npub landing here — before
   // Phase 7 spawns pub1 or pub2 — is what lets each Notis node take it
   // through FIPS_PUBLIC_PEERS at spawn time. The daemon's control socket
-  // directory (`strangerRunDir/fips/`) is made here too — the daemon's
+  // directory (`SOCKET_ROOT/stranger/`) is made here too — the daemon's
   // sockbind helper creates a missing parent only under its default rule
-  // (`/run/fips/`), never under a `socket_path` an operator sets.
+  // (`/run/fips/`), never under a `socket_path` an operator sets. User-
+  // owned (the stranger daemon runs as the invoking user).
   log.shell('mkdir', ['-p', strangerDir]);
   log.shell('mkdir', ['-p', dirname(strangerSockPath)]);
   log.shell('sh', ['-c', `test -f ${strangerPubPath} || ${fipsctlBin} keygen -d ${strangerDir}`]);
@@ -995,16 +1031,17 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   const gatewayYamlPath = join(gatewayDir, 'fips.yaml');
   const gatewayPubPath = join(gatewayDir, 'fips.pub');
   // MESH_INTERFACE → Acceptance → "Through a gateway" — the gateway
-  // daemon's own control socket lives under the stage's own tree, not
-  // `/run/fips`. v0.5.3's default picks `/run/fips/<file>` as soon as
-  // `/run/fips` exists (`src/config/mod.rs`, `resolve_default_socket_with`),
-  // which collides with `fips-gateway`'s hard-coded `/run/fips/
-  // gateway.sock` and leaves a sibling daemon that came up later trying
-  // to bind inside a root-owned directory. A per-host socket path under
-  // `stage/out/gateway/` keeps the daemon's ground its own; the path is
-  // short enough for `SUN_LEN` (108 bytes).
-  const gatewayRunDir = join(gatewayDir, 'rundir');
-  const gatewayDaemonSock = join(gatewayRunDir, 'fips', 'control.sock');
+  // daemon's control socket lives under `SOCKET_ROOT/gateway/`, not
+  // under the repo checkout. v0.5.3's default picks `/run/fips/<file>`
+  // as soon as `/run/fips` exists (`src/config/mod.rs`,
+  // `resolve_default_socket_with`), which collides with `fips-gateway`'s
+  // hard-coded `/run/fips/gateway.sock` and leaves a sibling daemon
+  // that came up later trying to bind inside a root-owned directory.
+  // A short, stable path keeps the daemon's ground its own whatever
+  // the repo checkout's depth is (`SUN_LEN` is 108 bytes). Root-owned
+  // (the gateway daemon runs as root for TUN and nftables).
+  const gatewayRunDir = join(SOCKET_ROOT, 'gateway');
+  const gatewayDaemonSock = join(gatewayRunDir, 'control.sock');
   // MESH_INTERFACE → Acceptance → "Through a gateway" — `fips-gateway`
   // (v0.5.3's `src/gateway/control.rs`, `GATEWAY_SOCKET_PATH`) hard-codes
   // its socket to `/run/fips/gateway.sock` and creates `/run/fips` itself
@@ -1020,7 +1057,9 @@ if (gatewayHost !== undefined && lanclientHost !== undefined && strangerHost !==
   const fipsGatewayBin = join(CACHE_DIR, inner, 'fips-gateway');
 
   log.shell('mkdir', ['-p', gatewayDir]);
-  log.shell('mkdir', ['-p', dirname(gatewayDaemonSock)]);
+  // The gateway daemon's run directory is root-owned (sudo), since the
+  // daemon itself runs as root and writes its socket there.
+  log.shell('sudo', ['mkdir', '-p', dirname(gatewayDaemonSock)], { privileged: true });
   log.shell('sh', ['-c', `test -f ${gatewayPubPath} || ${fipsctlBin} keygen -d ${gatewayDir}`]);
   log.shell('sh', ['-c', `test -x ${fipsGatewayBin}`]);
 

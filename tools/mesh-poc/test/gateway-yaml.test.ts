@@ -129,6 +129,25 @@ describe('renderGatewayYaml / renderStrangerYaml — node.control.socket_path is
     expect(() => renderStrangerYaml(STRANGER_HOST, '')).toThrow(/controlSocketPath/);
     expect(() => renderGatewayYaml(GATEWAY_HOST, STRANGER_NPUB, STRANGER_HOST, LAN_IF, '')).toThrow(/controlSocketPath/);
   });
+  // MESH_INTERFACE → Acceptance — the control socket paths must not
+  // depend on the repo checkout's location. A deep checkout (main's
+  // gate worktrees under `/tmp/claude-1000/…/wt-<rev>/`) pushed the
+  // old per-checkout socket paths past `SUN_LEN` (108 bytes) and
+  // aborted the dry-run. The stage's own `/tmp/notismesh/<host>/
+  // control.sock` is ~40 bytes and stays well under the bound no
+  // matter where the repo lives.
+  it('stable `/tmp/notismesh/<host>/control.sock` paths stay well under SUN_LEN', () => {
+    // 40-ish bytes, well under 108.
+    expect('/tmp/notismesh/gateway/control.sock'.length).toBeLessThan(50);
+    expect('/tmp/notismesh/stranger/control.sock'.length).toBeLessThan(50);
+    // The renderer takes them without throwing.
+    expect(() => renderStrangerYaml(STRANGER_HOST, '/tmp/notismesh/stranger/control.sock')).not.toThrow();
+    expect(() => renderGatewayYaml(GATEWAY_HOST, STRANGER_NPUB, STRANGER_HOST, LAN_IF, '/tmp/notismesh/gateway/control.sock')).not.toThrow();
+    const sy = renderStrangerYaml(STRANGER_HOST, '/tmp/notismesh/stranger/control.sock');
+    expect(sy).toContain('    socket_path: "/tmp/notismesh/stranger/control.sock"');
+    const gy = renderGatewayYaml(GATEWAY_HOST, STRANGER_NPUB, STRANGER_HOST, LAN_IF, '/tmp/notismesh/gateway/control.sock');
+    expect(gy).toContain('    socket_path: "/tmp/notismesh/gateway/control.sock"');
+  });
 });
 
 describe('renderGatewayYaml — refusals', () => {
