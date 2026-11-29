@@ -546,9 +546,11 @@ own, from an address with `webrtc-direct`, no `p2p-circuit` and its own `/p2p/` 
 by its relay addresses — is never looked up: it is reached over the reader's link through a node that answered. The
 check's lookups run side by side, each under `REQUEST_TIMEOUT_MS`; one that does not answer within it has failed.
 **`<npub>.fips` is the one name a client looks up**, and it asks the system's resolver alone. Where the pass connected
-a node, the FIPS pass runs once more in the same check, so a node reached only through that node — a private node —
-is reached in that check, over a link that rides the new connection. A reader that reaches a node any other way never
-looks it up; on the internet, every reader with a working path makes no lookup.
+a node and the FIPS pass before it dialled no FIPS address — it held no connection to link over — the FIPS pass runs
+once more in the same check, so a node reached only over FIPS — a private node — is reached in that check, over a link
+that rides the new connection; a FIPS pass that dialled through a link is not run again, and no node is dialled over
+FIPS twice in a check. A reader that reaches a node any other way never looks it up; on the internet, every reader with
+a working path makes no lookup.
 
 **A .fips answer is a hint for one check.** Only an answer inside `fd00::/8` counts — a gateway's pool address, or the
 node's own mesh address under fips2go; any other is refused, and an answer with none inside it is refused whole. A
