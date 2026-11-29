@@ -8238,15 +8238,22 @@ async function readThreadPaneShape(cx, rootId) {
 // draws a slot with the strip's band but no open handler, so a slot card's
 // strip does not open; a slot can only be opened once it has a card.
 async function openThread(cx, rootId) {
-  const clicked = await cx.eval(`(() => {
-    const strip = document.querySelector('#feed .card[data-post-id="${rootId}"] button.strip');
-    if (!strip) return false;
-    strip.click();
-    return true;
-  })()`, true);
-  if (!clicked) {
+  // The feed element stands before its cards are drawn, so the click waits
+  // for the root's strip (EXTENSION_CHECK_INTERFACE → "A block waits for
+  // what it reads, never on the time steps before it took").
+  try {
+    await cx.waitFor(
+      `!!document.querySelector('#feed .card[data-post-id="${rootId}"] button.strip')`,
+      'the feed card for ' + rootId.slice(0, 8),
+      30000,
+    );
+  } catch {
     throw new Error(`openThread: no feed card for ${rootId.slice(0, 8)}… — use openThreadByPending for ids off the feed`);
   }
+  await cx.eval(`(() => {
+    const strip = document.querySelector('#feed .card[data-post-id="${rootId}"] button.strip');
+    if (strip) strip.click();
+  })()`, true);
   await cx.waitFor(`(() => {
     const regions = [...document.querySelectorAll('#panes .region')];
     return regions.some((r) => {
