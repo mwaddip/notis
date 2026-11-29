@@ -280,6 +280,59 @@ describe('mesh client — .fips name pass', () => {
     expect(resolveCalls, 'no lookup for a blacklisted entry').toEqual([]);
   }, 15_000);
 
+  it('a node blacklisted between its phase-1 dial and the .fips pass is not looked up', async () => {
+    // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+    // a gossiped lie that lands mid-check blacklists the entry; the
+    // `.fips` pass skips a blacklisted candidate as `fipsPass` does.
+    const tip = await startTipServer({ status: 200, body: JSON.stringify({ height: 7, hash: 'b'.repeat(64) }) });
+    servers.push(tip.srv);
+    const target = makeIdentity();
+    const webrtcAddr = `/ip4/8.8.8.8/udp/9733/webrtc-direct/certhash/${CH_A}/p2p/${target.peerId}`;
+    const fipsAddr = `/fips/${target.npub}/p2p/${target.peerId}`;
+    const resolveCalls: string[] = [];
+    const client = await startMeshClient({
+      firstContact: [
+        { notisId: HEX64_API, addrs: [], api: tip.base },
+        { notisId: target.notisId, addrs: [webrtcAddr, fipsAddr] },
+      ],
+      network: 'devnet',
+      profile: PROFILE,
+      agentName: 'notis-mesh-fips-name',
+      resolve: resolveUnreachable,
+      fipsNames: {
+        resolve: async (name) => { resolveCalls.push(name); return ['fd01::5']; },
+      },
+    });
+    clients.push(client);
+    // The dial override lies about the target through the node list's own
+    // `lie` entry (as a gossip-block lie lands mid-check) and then throws,
+    // so phase 1 records the dial failed and the entry is blacklisted
+    // before `fipsNamePass` reads the list.
+    const lieSeam = (client as unknown as {
+      nodeList: { lie: (id: string, e: { kind: string; atMs: number; detail: string }) => void };
+    }).nodeList;
+    Object.defineProperty(client.libp2p, 'dial', {
+      value: async (mas: unknown): Promise<unknown> => {
+        const arr = Array.isArray(mas) ? mas : [mas];
+        for (const m of arr) {
+          if (String(m).includes(`/p2p/${target.peerId}`)) {
+            lieSeam.lie(target.notisId, {
+              kind: 'gossip-block', atMs: 0, detail: 'test: lie before dial fails',
+            });
+          }
+        }
+        throw new Error('test: dial disabled');
+      },
+      writable: true,
+      configurable: true,
+    });
+    await client.check();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(resolveCalls, 'no lookup for a node blacklisted between phase 1 and the pass').toEqual([]);
+    const entry = client.state().nodes.find((n) => n.notisId === target.notisId);
+    expect(entry?.status, 'the entry is blacklisted after the check').toBe('blacklisted');
+  }, 15_000);
+
   it('an answer outside fd00::/8 is refused and dialled nowhere', async () => {
     const tip = await startTipServer({ status: 200, body: JSON.stringify({ height: 7, hash: 'b'.repeat(64) }) });
     servers.push(tip.srv);
