@@ -531,11 +531,6 @@ opens no link.
 link the reader closes is opened again only by a check that needs one; one that drops while its connection holds is
 opened again as an opener's link is (→ "A key holds one link, and the libp2p peer that named it holds the key").
 
-> ⚠ **AHEAD OF CODE (2026-11-29).** The mesh client looks up no name: the two leads below lead `@dagsocial/web`'s mesh
-> client (`startMeshClient`'s lookup seam, the `.fips` pass in a check, the gater's admission of an answer, the
-> `fips-name` path), and so do the sentences naming the `.fips` name under Scope, Transports and The client's node list →
-> "The client reports what it does".
-
 **A reader looks a node up by its .fips name when nothing else reached it.** A client handed a lookup runs a `.fips`
 pass in a check, after the FIPS pass — the Firefox extension hands it `chrome.dns.resolve`, asked with `disable_trr`, so
 the answer is the system resolver's: behind a FIPS gateway the gateway's, under fips2go fips2go's (`WEB_INTERFACE → The
@@ -861,9 +856,6 @@ one behind a symmetric NAT, a browser behind NAT, a node on the browser's own ne
 nodes — each host one devnet `@dagsocial/node` run with a mesh role, a hostile host's lie outside the node it runs.
 The mesh holds when every step of the twelve scenarios passes on what it measured; a step that did not run reads
 `skipped`, never a pass.
-
-> ⚠ **AHEAD OF CODE (2026-11-29).** The stage runs eleven scenarios: scenario 12 below, and the count above, lead the
-> stage's `s12`.
 
 1. **No name, no hosted page.** The client reads a node's API by key from its first-contact nodes alone, over WebRTC-direct, with the
    browser's own resolver set to resolve no name at all; the mesh's answers equal the node's direct HTTP answers byte

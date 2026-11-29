@@ -465,11 +465,6 @@ network finds the box's node at the end of the first check no node answered, and
 through it as through any node; the verified tip names one witness while it is the one node reached. The hosted web
 client reads no such URL: an HTTPS page cannot read a plain-`http:` one.
 
-> ⚠ **AHEAD OF CODE (2026-11-29).** The extension hands its mesh client no lookup and asks for no `dns`: the lead
-> below leads `src/extension/`'s wiring of `chrome.dns`, and so do the sentences naming `dns` or a `.fips` lookup under
-> "Permissions and policy, the whole list", "The manifest", "The debug log", "The debug file" and the settings window's
-> "The debug row".
-
 **The Firefox extension looks a node up by its .fips name.** Where the browser offers `chrome.dns.resolve` — Firefox,
 on the desktop and on Android, under the `dns` permission its manifest asks for (→ "The manifest") — the page hands its
 mesh client a lookup that asks it with `disable_trr`, so the system's resolver answers and the browser's own
