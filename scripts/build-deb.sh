@@ -7,7 +7,7 @@ set -euo pipefail
 # (NODE_INTERFACE → "The Linux packages are built for x64 and for arm64,
 # each on a machine of its own architecture.").
 #
-# Requires: node (>=24), pnpm, dpkg-deb
+# Requires: node (>=24), pnpm, dpkg-deb, dpkg-shlibdeps (package dpkg-dev)
 # Output:   dagsocial-node_<version>_<arch>.deb in the repo root
 # ---------------------------------------------------------------------------
 
@@ -118,6 +118,9 @@ LISTEN_ADDRS=/ip4/0.0.0.0/tcp/9733
 #FIPS_UDP_LISTEN=0.0.0.0:2121
 # Makes the mesh node an IPv6 host at its mesh address — "on" or "off",
 # refused without MESH_ROLE and off Linux (NODE_INTERFACE → Configuration).
+# A UDP listen on 9734 is refused while it is on; a host firewall that drops
+# input by default admits UDP 9734 in on notis0 (NODE_INTERFACE → The
+# packaged node).
 #FIPS_IPV6=off
 # The web client's index.html; set, GET /shell/:id answers that shell with a
 # post's preview tags.
@@ -167,6 +170,41 @@ cat > "$STAGING/DEBIAN/conffiles" <<'CONFFILES'
 /etc/dagsocial/faucet.env
 CONFFILES
 
+# The shared libraries the native modules under $APP_DIR/node_modules link
+# at the versions they were built against — the Depends line below lists
+# them, so dpkg refuses to install on a host whose glibc or libstdc++ is
+# older (NODE_INTERFACE → The packaged node). Musl-linked *.node files link
+# no glibc; dpkg-shlibdeps rejects them, so they are left out.
+if ! command -v dpkg-shlibdeps >/dev/null 2>&1; then
+  echo "dpkg-shlibdeps is not on PATH (package: dpkg-dev)" >&2
+  exit 1
+fi
+SHLIBS_WORK=$(mktemp -d)
+mkdir -p "$SHLIBS_WORK/debian"
+cat > "$SHLIBS_WORK/debian/control" <<'CTLEOF'
+Source: x
+
+Package: x
+Architecture: any
+CTLEOF
+SHLIBS_NODES=()
+while IFS= read -r -d '' f; do
+  case "$f" in *musl*) continue;; esac
+  SHLIBS_NODES+=("$f")
+done < <(find "$APP_DIR/node_modules" -type f -name '*.node' -print0)
+if [ ${#SHLIBS_NODES[@]} -eq 0 ]; then
+  echo "build-deb: no non-musl *.node file under $APP_DIR/node_modules — dpkg-shlibdeps has nothing to read" >&2
+  rm -rf "$SHLIBS_WORK"
+  exit 1
+fi
+SHLIBS=$( (cd "$SHLIBS_WORK" && dpkg-shlibdeps -O "${SHLIBS_NODES[@]}") \
+  | sed -n 's/^shlibs:Depends=//p' )
+rm -rf "$SHLIBS_WORK"
+if [ -z "$SHLIBS" ]; then
+  echo "build-deb: dpkg-shlibdeps produced no shlibs:Depends line for ${SHLIBS_NODES[*]}" >&2
+  exit 1
+fi
+
 # control
 cat > "$STAGING/DEBIAN/control" <<EOF
 Package: $PKG
@@ -174,7 +212,8 @@ Version: $VERSION
 Section: net
 Priority: optional
 Architecture: ${ARCH}
-Depends: nodejs (>= 24), socat
+Depends: nodejs (>= 24), socat, iproute2, systemd, $SHLIBS
+Suggests: iw, network-manager, dnsmasq-base, nftables
 Maintainer: DAGsocial
 Description: DAGsocial node — decentralized notice board
  DAGsocial is a decentralized notice board with an author-owned content DAG
