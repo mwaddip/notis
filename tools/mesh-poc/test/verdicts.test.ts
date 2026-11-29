@@ -2304,7 +2304,7 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
     privFipsCheck: 1,
     pub1AnsweredEventCheck: 1,
   };
-  it.fails('transport fips via the access node, status ok, both check numbers naming the first check → PASS', () => {
+  it('transport fips via the access node, status ok, both check numbers naming the first check → PASS', () => {
     expect(verdictS12Priv(PASS)).toBe('PASS');
   });
   it('transport webrtc-direct (reached directly instead of over FIPS) → FAIL', () => {

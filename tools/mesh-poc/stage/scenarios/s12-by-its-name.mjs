@@ -339,9 +339,9 @@ export async function run(ctx) {
         status: n?.status ?? null,
         privName: priv1Npub === null ? null : `${priv1Npub}.fips`,
         lookups: lanAnswer?.lookups ?? null,
-        pub1ReachCheck: typeof lanAnswer?.pub1ReachCheck === 'number' ? lanAnswer.pub1ReachCheck : null,
         privFipsCheck: typeof lanAnswer?.privFipsCheck === 'number' ? lanAnswer.privFipsCheck : null,
         pub1AnsweredEventCheck: typeof lanAnswer?.pub1AnsweredEventCheck === 'number' ? lanAnswer.pub1AnsweredEventCheck : null,
+        completedChecks: typeof lanAnswer?.completedChecks === 'number' ? lanAnswer.completedChecks : null,
       };
       return { verdict: verdictS12Priv(m), measurement: m };
     });

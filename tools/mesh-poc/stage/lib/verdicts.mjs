@@ -1229,21 +1229,21 @@ export function verdictS12Probes(m) {
 // private node up". Scenario 12 step 4: the private node's entry
 // reads transport `fips` with `via` the access node, status `ok`,
 // `trailing` or `behind`, and the private node's `.fips` name is
-// absent from the lookup list. The same-check rule reads two live
-// observations the client script records: `pub1ReachCheck`, the
-// `state.checks` value at the first poll that saw the access node
-// settled, and `privFipsCheck`, the `state.checks` value at the first
-// poll that saw the private node read transport `fips`. Both must be
-// numbers, equal. (`checks` moves at a check's end while the
-// transport is live-decorated as connections open, so a poll landing
-// between the two live-decorations within one check reads one value;
-// a check that ends between the two polls reads two — a mismatch
-// main reads under the recorded numbers.) Measurement:
+// absent from the lookup list. The same-check rule reads two
+// event-ordered check numbers the client script records:
+// `privFipsCheck`, `completedChecks + 1` at the first
+// `connection`/`open` event whose peer is priv1 and transport is
+// `fips`, and `pub1AnsweredEventCheck`, the `check` field of the
+// first `fips-name` `answered` event for pub1. Both number the
+// running check the same way (→ The client's node list → "The
+// client reports what it does" — the `check` event fires at a
+// check's end). Both must be numbers, equal. Measurement:
 //   `{ privNodeId: string, pub1NodeId: string,
 //      transport: string|null, via: string|null, status: string|null,
 //      privName: string|null,
 //      lookups: { count: number, names: string[] },
-//      pub1ReachCheck: number|null, privFipsCheck: number|null }`.
+//      privFipsCheck: number|null,
+//      pub1AnsweredEventCheck: number|null }`.
 export function verdictS12Priv(m) {
   if (missing(m)) return 'skipped';
   if (typeof m.privNodeId !== 'string') return 'FAIL';
@@ -1254,9 +1254,9 @@ export function verdictS12Priv(m) {
   if (m.lookups === null || typeof m.lookups !== 'object') return 'FAIL';
   if (!Array.isArray(m.lookups.names)) return 'FAIL';
   if (typeof m.privName === 'string' && m.lookups.names.includes(m.privName)) return 'FAIL';
-  if (typeof m.pub1ReachCheck !== 'number') return 'FAIL';
   if (typeof m.privFipsCheck !== 'number') return 'FAIL';
-  if (m.privFipsCheck !== m.pub1ReachCheck) return 'FAIL';
+  if (typeof m.pub1AnsweredEventCheck !== 'number') return 'FAIL';
+  if (m.privFipsCheck !== m.pub1AnsweredEventCheck) return 'FAIL';
   return 'PASS';
 }
 

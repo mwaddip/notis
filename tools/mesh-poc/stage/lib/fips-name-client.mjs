@@ -16,7 +16,15 @@
 //      `--lookup` is present. Every call records the name the pass
 //      asked; the stub returns `resolve6`'s answer unchanged.
 //   3. Start the mesh client with `fips: true` and the two entries.
-//      The client's `events` sink collects `fips-name` events.
+//      The client's `events` sink collects `fips-name` events,
+//      counts `check` events (one per check end) as
+//      `completedChecks`, and on the first `connection`/`open` event
+//      whose peer is priv1 with transport `fips` records
+//      `privFipsCheck = completedChecks + 1` (the running check,
+//      numbered as the `fips-name` events number it); on the first
+//      `fips-name` `answered` event for pub1 records
+//      `pub1AnsweredEventCheck` from the event's `check` field.
+//      Scenario 12 step 4's same-check rule reads these two.
 //   4. Poll `client.state()` until the configured nodes each read
 //      `ok`, `trailing` or `behind`, or the wait bound passes. The
 //      access node's reach rides the `.fips` pass, the private node's
@@ -30,7 +38,8 @@
 //      Web Crypto, `globalThis.crypto.subtle`), and record
 //      `{ path, status, bytes, sha256 }`.
 //   6. Print one JSON line with
-//      `{ lookups, nodes, fipsNameEvents, probes }` and exit 0. A
+//      `{ lookups, nodes, fipsNameEvents, probes, privFipsCheck,
+//        pub1AnsweredEventCheck, completedChecks }` and exit 0. A
 //      throw or a wait that reaches its bound prints a JSON error
 //      line and exits 2.
 //
@@ -164,6 +173,17 @@ async function main() {
   }
 
   const fipsNameEvents = [];
+  // MESH_INTERFACE → The client's node list → "The client reports what
+  // it does" — the `check` event fires at a check's end, and a
+  // `connection` event's fields are the connection's at the open. The
+  // running check's number is `completedChecks + 1`, numbered the way
+  // the `fips-name` events number it. `privFipsCheck` is the first
+  // `connection`/`open` event whose peer is priv1 and whose transport
+  // is `fips`; `pub1AnsweredEventCheck` is the first `fips-name`
+  // `answered` event for pub1.
+  let completedChecks = 0;
+  let privFipsCheck = null;
+  let pub1AnsweredEventCheck = null;
   const firstContact = [{ notisId: args.accessNotisId, addrs: args.accessAddrs }];
   if (args.privNotisId !== null && args.privAddrs.length > 0) {
     firstContact.push({ notisId: args.privNotisId, addrs: args.privAddrs });
@@ -177,7 +197,30 @@ async function main() {
     fips: true,
     fipsNames,
     events: (e) => {
-      if (e?.kind === 'fips-name') fipsNameEvents.push(e);
+      if (e === null || typeof e !== 'object') return;
+      if (e.kind === 'check') {
+        completedChecks += 1;
+        return;
+      }
+      if (e.kind === 'fips-name') {
+        fipsNameEvents.push(e);
+        if (pub1AnsweredEventCheck === null
+            && e.nodeId === args.accessNotisId
+            && e.outcome?.result === 'answered'
+            && typeof e.check === 'number') {
+          pub1AnsweredEventCheck = e.check;
+        }
+        return;
+      }
+      if (e.kind === 'connection' && e.event === 'open'
+          && args.privNotisId !== null
+          && e.peerKind === 'notis'
+          && e.peer === args.privNotisId
+          && e.transport === 'fips'
+          && privFipsCheck === null) {
+        privFipsCheck = completedChecks + 1;
+        return;
+      }
     },
   });
 
@@ -185,36 +228,12 @@ async function main() {
   // with no `priv` entry is just the access node; a node with one is
   // both. `behind` and `trailing` count as reached — the check named
   // a tip for that key over its transport.
-  //
-  // MESH_INTERFACE → The client's node list → "The client reports what
-  // it does" — `state.checks` increments at a check's end. The
-  // transport is live-decorated as a connection opens, so the first
-  // poll that sees a node settled or reading its live transport reads
-  // the check that produced it. `pub1ReachCheck` is
-  // the first poll that saw the access node reached (status ok /
-  // trailing / behind); `privFipsCheck` the first poll that saw the
-  // private node's transport read `fips`.
   const wanted = [args.accessNotisId];
   if (args.privNotisId !== null && args.privAddrs.length > 0) wanted.push(args.privNotisId);
-  let pub1ReachCheck = null;
-  let privFipsCheck = null;
   const start = Date.now();
   while (Date.now() - start < args.stateWaitMs) {
     const s = client.state?.() ?? null;
-    const checks = typeof s?.checks === 'number' ? s.checks : null;
     const nodes = Array.isArray(s?.nodes) ? s.nodes : [];
-    const pubEntry = nodes.find((n) => n?.notisId === args.accessNotisId) ?? null;
-    if (pub1ReachCheck === null && pubEntry !== null && checks !== null
-        && (pubEntry.status === 'ok' || pubEntry.status === 'trailing' || pubEntry.status === 'behind')) {
-      pub1ReachCheck = checks;
-    }
-    if (args.privNotisId !== null) {
-      const privEntry = nodes.find((n) => n?.notisId === args.privNotisId) ?? null;
-      if (privFipsCheck === null && privEntry !== null && checks !== null
-          && privEntry.transport === 'fips') {
-        privFipsCheck = checks;
-      }
-    }
     let allSettled = true;
     for (const id of wanted) {
       const e = nodes.find((n) => n?.notisId === id) ?? null;
@@ -225,18 +244,6 @@ async function main() {
     }
     if (allSettled) break;
     await sleep(POLL_MS);
-  }
-  // The `fips-name` event that opened the access node's connection —
-  // the `answered` event in the check that reached pub1. A diagnostic
-  // beside the verdict's `pub1ReachCheck`; a mismatch names a check
-  // ending between the client-side poll and the live decoration.
-  let pub1AnsweredEventCheck = null;
-  for (const e of fipsNameEvents) {
-    if (e?.nodeId !== args.accessNotisId) continue;
-    if (e?.outcome?.result !== 'answered') continue;
-    if (typeof e?.check !== 'number') continue;
-    pub1AnsweredEventCheck = e.check;
-    break;
   }
 
   const finalState = client.state?.() ?? null;
@@ -266,9 +273,9 @@ async function main() {
       lookups,
       nodes: nodesOut,
       fipsNameEvents,
-      pub1ReachCheck,
       privFipsCheck,
       pub1AnsweredEventCheck,
+      completedChecks,
       state: finalState,
     }) + '\n');
     await client.stop?.();
@@ -297,9 +304,9 @@ async function main() {
     nodes: nodesOut,
     fipsNameEvents,
     probes,
-    pub1ReachCheck,
     privFipsCheck,
     pub1AnsweredEventCheck,
+    completedChecks,
   }) + '\n');
   await client.stop?.();
   process.exit(0);
