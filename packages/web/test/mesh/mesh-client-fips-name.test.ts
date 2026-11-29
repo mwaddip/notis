@@ -303,12 +303,11 @@ describe('mesh client — .fips name pass', () => {
       events: (e) => captured.push(e),
     });
     clients.push(client);
-    const origDial = client.libp2p.dial.bind(client.libp2p);
     Object.defineProperty(client.libp2p, 'dial', {
-      value: async (mas: unknown, opts?: unknown): Promise<unknown> => {
+      value: async (mas: unknown): Promise<unknown> => {
         const arr = Array.isArray(mas) ? mas : [mas];
         for (const m of arr) dialCalls.push(String(m));
-        return origDial(mas as Parameters<typeof origDial>[0], opts as Parameters<typeof origDial>[1]);
+        throw new Error('test: dial disabled');
       },
       writable: true,
       configurable: true,
