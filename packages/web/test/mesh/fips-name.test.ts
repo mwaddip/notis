@@ -34,7 +34,7 @@ const NPUB_A = String(fipsMultiaddr(xOnly, PEER_A).getComponents()[0]!.value);
 const WEBRTC_A = `/ip4/1.2.3.4/udp/9733/webrtc-direct/certhash/${CH_1}/p2p/${PEER_A}`;
 
 describe('fipsNameOf', () => {
-  it.fails('reads the npub of the first FIPS address', () => {
+  it('reads the npub of the first FIPS address', () => {
     expect(fipsNameOf([WEBRTC_A, `/fips/${NPUB_A}/p2p/${PEER_A}`])).toBe(`${NPUB_A}.fips`);
     expect(fipsNameOf([WEBRTC_A])).toBeNull();
     expect(
@@ -46,7 +46,7 @@ describe('fipsNameOf', () => {
 });
 
 describe('ownCerthashes', () => {
-  it.fails('takes the first own address', () => {
+  it('takes the first own address', () => {
     expect(
       ownCerthashes(
         [
@@ -58,7 +58,7 @@ describe('ownCerthashes', () => {
     ).toEqual([CH_1]);
   });
 
-  it.fails('refuses a relay hop and another key', () => {
+  it('refuses a relay hop and another key', () => {
     expect(
       ownCerthashes(
         [
@@ -77,7 +77,7 @@ describe('ownCerthashes', () => {
 });
 
 describe('isMeshAnswer', () => {
-  it.fails('admits fd00::/8 alone', () => {
+  it('admits fd00::/8 alone', () => {
     for (const a of ['fd01::5', 'fd70:7fc5:d7b7:dfb4:5121:de45:faaf:2e4a']) {
       expect(isMeshAnswer(a)).toBe(true);
     }
@@ -88,7 +88,7 @@ describe('isMeshAnswer', () => {
 });
 
 describe('fipsNameDialAddr', () => {
-  it.fails('builds the mesh listener address', () => {
+  it('builds the mesh listener address', () => {
     expect(fipsNameDialAddr('fd01::5', [CH_1], PEER_A)).toBe(
       `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/${CH_1}/p2p/${PEER_A}`,
     );
