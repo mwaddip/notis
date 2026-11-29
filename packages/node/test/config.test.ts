@@ -1735,7 +1735,7 @@ describe('config', () => {
     //
     // Last assertion at the base, for each of the five refusal cases:
     //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
-    it.fails('FIPS_IPV6=on with a MESH_LISTEN /ip4 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
+    it('FIPS_IPV6=on with a MESH_LISTEN /ip4 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'public';
       process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9734/webrtc-direct';
       process.env['FIPS_IPV6'] = 'on';
@@ -1744,7 +1744,7 @@ describe('config', () => {
       );
     });
 
-    it.fails('FIPS_IPV6=on with a MESH_LISTEN /ip4 0.0.0.0 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
+    it('FIPS_IPV6=on with a MESH_LISTEN /ip4 0.0.0.0 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['MESH_LISTEN'] = '/ip4/0.0.0.0/udp/9734/webrtc-direct';
       process.env['FIPS_IPV6'] = 'on';
@@ -1753,7 +1753,7 @@ describe('config', () => {
       );
     });
 
-    it.fails('FIPS_IPV6=on with a MESH_LISTEN /ip6 :: UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
+    it('FIPS_IPV6=on with a MESH_LISTEN /ip6 :: UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'public';
       process.env['MESH_LISTEN'] = '/ip6/::/udp/9734/webrtc-direct';
       process.env['FIPS_IPV6'] = 'on';
@@ -1762,7 +1762,7 @@ describe('config', () => {
       );
     });
 
-    it.fails('FIPS_IPV6=on with MESH_STUN on port 9734 is refused naming MESH_STUN', async () => {
+    it('FIPS_IPV6=on with MESH_STUN on port 9734 is refused naming MESH_STUN', async () => {
       process.env['MESH_ROLE'] = 'public';
       process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9733/webrtc-direct';
       process.env['MESH_STUN'] = '1.2.3.4:9734';
@@ -1772,7 +1772,7 @@ describe('config', () => {
       );
     });
 
-    it.fails('FIPS_IPV6=on with FIPS_UDP_LISTEN on port 9734 is refused naming FIPS_UDP_LISTEN', async () => {
+    it('FIPS_IPV6=on with FIPS_UDP_LISTEN on port 9734 is refused naming FIPS_UDP_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'public';
       process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9733/webrtc-direct';
       process.env['FIPS_PUBLIC'] = 'on';

@@ -66,14 +66,14 @@ describe('nodeEnvPlan', () => {
     expect(r).toEqual({ kind: 'unchanged', meshUdpPort: 9733 });
   });
 
-  it('private without a webrtc-direct listen: gains one on the first free port', () => {
+  it('private without a webrtc-direct listen: gains one on the first free port, any transport counting', () => {
     const text = 'PORT=3000\nMESH_ROLE=private\nMESH_LISTEN=/ip4/0.0.0.0/tcp/9733\n';
     const r = nodeEnvPlan(text, { meshPort: 9733 });
     expect(r.kind).toBe('edit');
     if (r.kind !== 'edit') throw new Error('wrong kind');
-    expect(r.meshUdpPort).toBe(9734);
+    expect(r.meshUdpPort).toBe(9735);
     expect(r.text).toContain(
-      'MESH_LISTEN=/ip4/0.0.0.0/tcp/9733,/ip4/0.0.0.0/udp/9734/webrtc-direct',
+      'MESH_LISTEN=/ip4/0.0.0.0/tcp/9733,/ip4/0.0.0.0/udp/9735/webrtc-direct',
     );
   });
 
@@ -103,7 +103,7 @@ describe('nodeEnvPlan', () => {
   //
   // Last assertion at the base, for both cases:
   //   AssertionError: expected 9734 to be 9735 // Object.is equality
-  it.fails('a private node whose MESH_LISTEN takes every UDP port from 9733 up to FIPS_IPV6_WEBRTC_PORT - 1 gets FIPS_IPV6_WEBRTC_PORT + 1', () => {
+  it('a private node whose MESH_LISTEN takes every UDP port from 9733 up to FIPS_IPV6_WEBRTC_PORT - 1 gets FIPS_IPV6_WEBRTC_PORT + 1', () => {
     const addrs: string[] = [];
     for (let p = 9733; p <= FIPS_IPV6_WEBRTC_PORT - 1; p++) {
       addrs.push(`/ip4/0.0.0.0/udp/${p}/quic-v1`);
@@ -115,7 +115,7 @@ describe('nodeEnvPlan', () => {
     expect(r.meshUdpPort).toBe(FIPS_IPV6_WEBRTC_PORT + 1);
   });
 
-  it.fails('a private node with UDP 9733 in use is given 9735, skipping the mesh listener\'s 9734', () => {
+  it('a private node with UDP 9733 in use is given 9735, skipping the mesh listener\'s 9734', () => {
     const text = 'MESH_ROLE=private\nMESH_LISTEN=/ip4/0.0.0.0/udp/9733/quic-v1\n';
     const r = nodeEnvPlan(text, { meshPort: 9733 });
     expect(r.kind).toBe('edit');
