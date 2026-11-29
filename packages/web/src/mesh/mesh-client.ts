@@ -234,7 +234,7 @@ export function clientDenyDialMultiaddr(
   // addresses the `.fips` pass has admitted for a key this check; read
   // beside `configuredAddrsOf` so an answered address passes for that
   // key alone. A caller handed no pass omits the argument.
-  _nameAddrsOf: (notisId: string) => readonly string[] = () => [],
+  nameAddrsOf: (notisId: string) => readonly string[] = () => [],
 ): boolean {
   const components = ma.getComponents();
   const names = components.map((c) => c.name);
@@ -264,11 +264,17 @@ export function clientDenyDialMultiaddr(
   } catch {
     return true; // not a Notis-shaped Ed25519 peer id
   }
-  const configured = configuredAddrsOf(notisId);
-  if (configured.length === 0) return true;
   const bareMa = stripTrailingP2p(ma.toString());
+  const configured = configuredAddrsOf(notisId);
   for (const cfg of configured) {
     if (stripTrailingP2p(cfg) === bareMa) return false;
+  }
+  // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" — the
+  // addresses the pass has admitted for this key, read beside
+  // `configuredAddrsOf` under the same bare-form match.
+  const named = nameAddrsOf(notisId);
+  for (const n of named) {
+    if (stripTrailingP2p(n) === bareMa) return false;
   }
   return true;
 }

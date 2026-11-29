@@ -129,7 +129,7 @@ describe('fips: classification, rank and gate', () => {
 
   // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" — the
   // gater admits an answered address for its own key only.
-  it.fails('a .fips answer passes for its own key', () => {
+  it('a .fips answer passes for its own key', () => {
     const answer = `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/uEiAh/p2p/${peerIdString}`;
     const ma = multiaddr(answer);
     expect(
