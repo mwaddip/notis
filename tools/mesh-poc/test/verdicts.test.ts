@@ -2322,7 +2322,7 @@ describe('verdictS12Priv — the private node reads transport fips via the acces
   it('a lookup of the private name → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, lookups: { count: 2, names: [NAME, PRIV_NAME] } })).toBe('FAIL');
   });
-  it('priv1 reads fips one check after pub1 was reached → FAIL', () => {
+  it('priv1 reads fips one check later than pub1 → FAIL', () => {
     expect(verdictS12Priv({ ...PASS, pub1ReachCheck: 1, privFipsCheck: 2 })).toBe('FAIL');
   });
   it('pub1ReachCheck null (pub1 never settled during the run) → FAIL', () => {

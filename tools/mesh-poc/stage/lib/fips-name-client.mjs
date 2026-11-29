@@ -228,7 +228,7 @@ async function main() {
     await sleep(POLL_MS);
   }
   // The `fips-name` event that opened the access node's connection —
-  // the `answered` event in the check pub1 was reached. A diagnostic
+  // the `answered` event in the check that reached pub1. A diagnostic
   // beside the verdict's `pub1ReachCheck`; a mismatch names a check
   // ending between the client-side poll and the live decoration.
   let pub1AnsweredEventCheck = null;
