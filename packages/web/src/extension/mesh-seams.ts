@@ -370,8 +370,8 @@ export async function startExtensionMesh(
   // by its .fips name". Where the browser offers `chrome.dns.resolve` —
   // Firefox under the `dns` permission — the client takes the seam; the
   // Chromium build and the hosted client hand nothing and take no `.fips`
-  // path. The `chrome` global is absent under a Node test without a browser
-  // environment; the `typeof` gate keeps the module loadable there.
+  // path. The read of `globalThis.chrome` answers `undefined` under a Node
+  // test without a browser environment, so the module loads there.
   const chromeGlobal = (globalThis as { chrome?: { dns?: unknown } }).chrome;
   const dns = chromeGlobal !== undefined
     ? (chromeGlobal.dns as Parameters<typeof fipsNamesFromBrowser>[0])

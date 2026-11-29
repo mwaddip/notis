@@ -2944,13 +2944,13 @@ class MeshClientImpl implements MeshClient {
     // any FIPS address this check, read at the check's end.
     let fipsDialed = await this.fipsPass(dialled);
     // MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name
-    // when nothing else reached it" — "Where the pass connected a node,
-    // the FIPS pass runs once more in the same check". Running after the
-    // FIPS pass the first time holds the anti-goal that a reader with any
-    // working path makes no lookup; a connection the `.fips` pass opens
-    // lets the second FIPS pass reach a private node through it.
+    // when nothing else reached it" — "Where the pass connected a node
+    // and the FIPS pass before it dialled no FIPS address — it held no
+    // connection to link over — the FIPS pass runs once more in the same
+    // check". The first FIPS pass that dialled through a link is not run
+    // again, so no node is dialled over FIPS twice in a check.
     const fipsNameConnected = await this.fipsNamePass(dialled);
-    if (fipsNameConnected) {
+    if (fipsNameConnected && !fipsDialed) {
       const fipsDialedAgain = await this.fipsPass(dialled);
       fipsDialed = fipsDialed || fipsDialedAgain;
     }
@@ -5207,7 +5207,7 @@ export function classifyConnectionAddr(
   connections?: readonly Connection[],
 ): {
   transport: MeshTransport;
-  path: 'direct' | 'relay' | 'fips-name';
+  path: 'direct' | 'relay';
 } {
   const components = multiaddr(ma).getComponents();
   const names = components.map((c) => c.name);
