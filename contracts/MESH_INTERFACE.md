@@ -445,8 +445,6 @@ UDP link, answers its own host's larger ones with Packet Too Big and fragments n
 1200 bytes crossed a v0.5.3 gateway and reached its client whole. A client's own packet past 1203 bytes behind such a
 gateway stops there — the gateway's to carry.
 
-> ⚠ **AHEAD OF CODE (2026-11-29).** A device an earlier run left turns the next run's IPv6 host off (`ioctl(TUNSETIFF): Device or resource busy`): the lead below's replacement leads `@dagsocial/net`'s `fips-ipv6-host.ts`, and scenario 11's restart under "Acceptance" the stage's s11 (AU1, the mesh listener's port).
-
 **A TUN device `socat` holds carries the packets.** The node makes the device `notis0`, persistent, with its mesh
 address, the MTU and a route for `fd00::/8`; `socat` attaches to it and moves its packets to and from the node over UDP
 on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced, whatever ended that run: a device of that name no process holds — its operstate `down` — is deleted before the node makes its own, since `ip tuntap add` refuses an existing one, held or not (measured 2026-11-29: `ioctl(TUNSETIFF): Device or resource busy`; a held device reads `up`, an unheld one `down`, and any reading but `down` is taken as held); one a process holds is not the node's to take — the node prints one line naming it and runs without the IPv6 host, deleting nothing; a
