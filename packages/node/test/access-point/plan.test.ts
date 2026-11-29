@@ -100,9 +100,6 @@ describe('nodeEnvPlan', () => {
   // "The node listens for WebRTC-direct at its mesh address and announces it
   // nowhere"). The first case's input reads FIPS_IPV6_WEBRTC_PORT from
   // @dagsocial/net; a change to either copy without the other turns it red.
-  //
-  // Last assertion at the base, for both cases:
-  //   AssertionError: expected 9734 to be 9735 // Object.is equality
   it('a private node whose MESH_LISTEN takes every UDP port from 9733 up to FIPS_IPV6_WEBRTC_PORT - 1 gets FIPS_IPV6_WEBRTC_PORT + 1', () => {
     const addrs: string[] = [];
     for (let p = 9733; p <= FIPS_IPV6_WEBRTC_PORT - 1; p++) {

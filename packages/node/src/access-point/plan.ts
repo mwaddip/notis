@@ -47,15 +47,10 @@ export type NodeEnvPlan =
 
 const WEBRTC_LISTEN_RE = /^\/ip4\/0\.0\.0\.0\/udp\/(\d+)\/webrtc-direct(?:\/|$)/;
 
-// NODE_INTERFACE → "`setup` turns a box into an access point, in order" —
-// a listen the tool adds skips the mesh listener's port
-// (MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh
-// address and announces it nowhere"); the node refuses `FIPS_IPV6=on` where
-// its configuration binds that port (NODE_INTERFACE → Configuration). Held
-// to `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT` by a case in plan.test.ts;
-// the access-point tool is its own bundle (NODE_INTERFACE → The packaged
-// node), so this file carries its own copy rather than importing
-// `@dagsocial/net` whole.
+// The mesh listener's UDP port (MESH_INTERFACE → FIPS → "The node listens
+// for WebRTC-direct at its mesh address and announces it nowhere"); held
+// to `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT` by a case in
+// plan.test.ts.
 const MESH_LISTENER_PORT = 9734;
 
 // Step 1's rule (NODE_INTERFACE → The access-point tool, step 1 of

@@ -1470,9 +1470,6 @@ describe('config', () => {
     // its operator turns it on" and "The built-in list is the public test
     // nodes": FIPS_PUBLIC=on alone opens peering, takes the built-in list
     // and binds no inbound address.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected undefined to deeply equal { peers: [ { …(4) }, …(6) ], …(1) }
     it('FIPS_PUBLIC=on → fipsPublic takes PUBLIC_FIPS_PEERS and listen null', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'on';
@@ -1487,9 +1484,6 @@ describe('config', () => {
 
     // MESH_INTERFACE → FIPS → "A node may accept public links": FIPS_UDP_LISTEN
     // names the address the node binds.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected undefined to deeply equal ObjectContaining{…}
     it('FIPS_UDP_LISTEN=0.0.0.0:2121 → listen { host, port }', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'on';
@@ -1505,9 +1499,6 @@ describe('config', () => {
     });
 
     // A bracketed IPv6 host reads as MESH_STUN reads one.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected undefined to deeply equal ObjectContaining{…}
     it('FIPS_UDP_LISTEN=[::]:2121 → listen { "::", 2121 }', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'on';
@@ -1525,9 +1516,6 @@ describe('config', () => {
     // MESH_INTERFACE → FIPS → "A public peer is an npub at a `host:port`":
     // the list replaces the built-in default, the default port is 2121, and
     // a bracketed IPv6 host is read.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected undefined to deeply equal ObjectContaining{…}
     it('FIPS_PUBLIC_PEERS replaces the list, defaults port to 2121, reads a bracketed IPv6 host', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'on';
@@ -1552,9 +1540,6 @@ describe('config', () => {
 
     // NODE_INTERFACE → Configuration — the `FIPS_PUBLIC` row: anything but
     // `on` or `off` is refused naming the setting.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_PUBLIC=yes is refused naming FIPS_PUBLIC', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'yes';
@@ -1563,9 +1548,6 @@ describe('config', () => {
 
     // NODE_INTERFACE → Configuration — the `FIPS_PUBLIC_PEERS` row:
     // refused unless FIPS_PUBLIC=on.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_PUBLIC_PEERS without FIPS_PUBLIC=on is refused naming FIPS_PUBLIC_PEERS', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC_PEERS'] =
@@ -1575,9 +1557,6 @@ describe('config', () => {
 
     // NODE_INTERFACE → Configuration — the `FIPS_UDP_LISTEN` row:
     // refused unless FIPS_PUBLIC=on.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_UDP_LISTEN without FIPS_PUBLIC=on is refused naming FIPS_UDP_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_UDP_LISTEN'] = '0.0.0.0:2121';
@@ -1586,9 +1565,6 @@ describe('config', () => {
 
     // NODE_INTERFACE → Configuration — the `FIPS_PUBLIC` row: refused without
     // MESH_ROLE, the refusal naming both settings.
-    //
-    // Last assertion at the base:
-    //   AssertionError: expected null not to be null
     it('FIPS_PUBLIC=on without MESH_ROLE is refused naming FIPS_PUBLIC and MESH_ROLE', async () => {
       process.env['FIPS_PUBLIC'] = 'on';
       const err = await import('../src/config.js').then(
@@ -1602,9 +1578,6 @@ describe('config', () => {
 
     // NODE_INTERFACE → Configuration — the `FIPS_PUBLIC_PEERS` row:
     // at most FIPS_PUBLIC_PEERS_MAX (16) entries.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('17 FIPS_PUBLIC_PEERS entries is refused naming FIPS_PUBLIC_PEERS', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'on';
@@ -1617,9 +1590,6 @@ describe('config', () => {
 
     // NODE_INTERFACE → Configuration — the `FIPS_PUBLIC_PEERS` row: an entry
     // with no `@`, a non-`npub1` key, or a port outside 1..65535 is refused.
-    //
-    // Last assertion at the base, each entry:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     const BAD_PEERS: ReadonlyArray<readonly [string, string]> = [
       ['no @ in entry', 'npub1qmc3cvfz0yu2hx96nq3gp55zdan2qclealn7xshgr448d3nh6lks7zel98.example.com'],
       ['a non-npub1 key', 'xpub1qmc3cvfz0yu2hx96nq3gp55zdan2qclealn7xshgr448d3nh6lks7zel98@example.com'],
@@ -1636,9 +1606,6 @@ describe('config', () => {
     }
 
     // A hostname in FIPS_UDP_LISTEN is refused, as MESH_STUN refuses one.
-    //
-    // Last assertion at the base:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_UDP_LISTEN=example.com:2121 is refused naming FIPS_UDP_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'private';
       process.env['FIPS_PUBLIC'] = 'on';
@@ -1732,9 +1699,6 @@ describe('config', () => {
     // FIPS_IPV6_WEBRTC_PORT, the message naming the setting and its value
     // (MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
     // mesh address and announces it nowhere").
-    //
-    // Last assertion at the base, for each of the five refusal cases:
-    //   AssertionError: promise resolved "{ …(2), …(1) }" instead of rejecting
     it('FIPS_IPV6=on with a MESH_LISTEN /ip4 UDP 9734 /webrtc-direct listen is refused naming MESH_LISTEN', async () => {
       process.env['MESH_ROLE'] = 'public';
       process.env['MESH_LISTEN'] = '/ip4/1.2.3.4/udp/9734/webrtc-direct';
