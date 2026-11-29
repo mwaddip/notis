@@ -1899,8 +1899,9 @@ describe('s11 — firstContactMultiaddrFromIdentity', () => {
   // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
   // mesh address and announces it nowhere" — the dialled multiaddr
   // carries the pool address the gateway's DNS answered,
-  // `FIPS_IPV6_WEBRTC_PORT`, the certhash from pub1's own WebRTC-direct
-  // address and pub1's peer id.
+  // `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT`, the certhash from pub1's
+  // own WebRTC-direct address, and pub1's peer id. The function reads
+  // the port from net; the caller passes identity and the pool answer.
   const PEER_ID = '12D3KooWCnwwicBE8ujqkyzjbT4xPyFqggDxJdeNVcBehtt3AHiA';
   const CERTHASH = 'uEiAE_EXAMPLE_CERTHASH_BYTES______________________';
   const IDENTITY = {
@@ -1913,36 +1914,20 @@ describe('s11 — firstContactMultiaddrFromIdentity', () => {
     ],
   };
   const POOL_ANSWER = 'fd01::a0e2';
-  const WEBRTC_PORT = 9733;
-  it('builds an /ip6/<pool>/udp/<port>/webrtc-direct/certhash/<ch>/p2p/<id> address', () => {
-    const addr = s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, WEBRTC_PORT);
-    expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/${WEBRTC_PORT}/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
-  });
-  it('an identity with no /webrtc-direct/certhash/.../p2p/ entry throws', () => {
-    const noWebrtc = { ...IDENTITY, multiaddrs: [`/ip4/11.100.0.11/tcp/4002/p2p/${PEER_ID}`] };
-    expect(() => s11.firstContactMultiaddrFromIdentity(noWebrtc, POOL_ANSWER, WEBRTC_PORT)).toThrow(/webrtc-direct/);
-  });
-  it('a null identity throws with a readable message', () => {
-    expect(() => s11.firstContactMultiaddrFromIdentity(null, POOL_ANSWER, WEBRTC_PORT)).toThrow();
-  });
-  it('an empty pool answer throws', () => {
-    expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, '', WEBRTC_PORT)).toThrow(/poolAddr/);
-  });
-  it('a webrtc port out of range throws', () => {
-    expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 0)).toThrow();
-    expect(() => s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, 65_536)).toThrow();
-  });
-
-  // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
-  // mesh address and announces it nowhere" — the dialled multiaddr
-  // names net's FIPS_IPV6_WEBRTC_PORT, net's one source. The scenario
-  // reads the constant from @dagsocial/net and hands it in; the number
-  // is 9734.
-  it('the dialled multiaddr names net\'s FIPS_IPV6_WEBRTC_PORT (9734)', () => {
+  it('builds an /ip6/<pool>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<ch>/p2p/<id> address', async () => {
     expect(FIPS_IPV6_WEBRTC_PORT).toBe(9734);
-    const addr = s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER, FIPS_IPV6_WEBRTC_PORT);
-    expect(addr).toContain('/udp/9734/webrtc-direct');
-    expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/9734/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
+    const addr = await s11.firstContactMultiaddrFromIdentity(IDENTITY, POOL_ANSWER);
+    expect(addr).toBe(`/ip6/${POOL_ANSWER}/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct/certhash/${CERTHASH}/p2p/${PEER_ID}`);
+  });
+  it('an identity with no /webrtc-direct/certhash/.../p2p/ entry throws', async () => {
+    const noWebrtc = { ...IDENTITY, multiaddrs: [`/ip4/11.100.0.11/tcp/4002/p2p/${PEER_ID}`] };
+    await expect(s11.firstContactMultiaddrFromIdentity(noWebrtc, POOL_ANSWER)).rejects.toThrow(/webrtc-direct/);
+  });
+  it('a null identity throws with a readable message', async () => {
+    await expect(s11.firstContactMultiaddrFromIdentity(null, POOL_ANSWER)).rejects.toThrow();
+  });
+  it('an empty pool answer throws', async () => {
+    await expect(s11.firstContactMultiaddrFromIdentity(IDENTITY, '')).rejects.toThrow(/poolAddr/);
   });
 });
 

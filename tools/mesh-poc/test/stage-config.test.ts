@@ -97,10 +97,7 @@ describe('stage/topology.json is whole', () => {
   // is its alone. pub1's public WebRTC-direct listener takes UDP 9733;
   // no host carries a per-host `fipsIpv6WebrtcPort`, since the mesh
   // listener's port is net's one constant.
-  //
-  //   AssertionError: expected 4001 to be 9733 // Object.is equality
-  //   ❯ test/stage-config.test.ts    expect(pub1.mesh.webrtcPort).toBe(9733);
-  it.fails('pub1\'s mesh.webrtcPort is 9733, no host\'s equals FIPS_IPV6_WEBRTC_PORT, no host carries fipsIpv6WebrtcPort', () => {
+  it('pub1\'s mesh.webrtcPort is 9733, no host\'s equals FIPS_IPV6_WEBRTC_PORT, no host carries fipsIpv6WebrtcPort', () => {
     const topology = readTopology(TOPOLOGY_PATH);
     // Control: net exports the mesh listener's port.
     expect(FIPS_IPV6_WEBRTC_PORT).toBe(9734);
@@ -1443,30 +1440,13 @@ describe('stage up --dry-run — one node per host', () => {
     // The target shape.
     expect(pub1Line!, 'MESH_ROLE=public set on the node env').toMatch(/\bMESH_ROLE=public\b/);
     expect(pub1Line!, 'MESH_LISTEN names webrtc-direct + tcp on pub1\'s addr').toMatch(
-      /\bMESH_LISTEN=\/ip4\/11\.100\.0\.11\/udp\/4001\/webrtc-direct,\/ip4\/11\.100\.0\.11\/tcp\/4002\b/,
-    );
-  }, 30_000);
-
-  // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
-  // mesh address and announces it nowhere" — pub1 listens on UDP 9733
-  // for its public WebRTC-direct address (one UDP listener per port
-  // for both families binds the public address first), and runs with
-  // FIPS_IPV6=on so the node binds its mesh listener on the mesh
-  // address at net's FIPS_IPV6_WEBRTC_PORT.
-  //
-  //   AssertionError: MESH_LISTEN names udp/9733/webrtc-direct on pub1's addr:
-  //     expected '[spawn:notis:pub1] sudo ip netns exec…' to match
-  //     /\bMESH_LISTEN=\/ip4\/11\.100\.0\.11\/udp\/9733\/webrtc-direct,\/ip4\/11\.100\.0\.11\/tcp\/4002\b/
-  it.fails('pub1\'s notis spawn carries MESH_LISTEN on udp/9733 and FIPS_IPV6=on', () => {
-    runDryOnce();
-    const pub1Line = out.split('\n').find((l) => l.startsWith('[spawn:notis:pub1]'));
-    expect(pub1Line, 'pub1 notis spawn line (control)').toBeDefined();
-    // Control: FIPS_IPV6=on is already set on pub1.
-    expect(pub1Line!, 'FIPS_IPV6=on on pub1').toMatch(/\bFIPS_IPV6=on\b/);
-    // MESH_LISTEN names udp/9733 (pub1's mesh.webrtcPort).
-    expect(pub1Line!, 'MESH_LISTEN names udp/9733/webrtc-direct on pub1\'s addr').toMatch(
       /\bMESH_LISTEN=\/ip4\/11\.100\.0\.11\/udp\/9733\/webrtc-direct,\/ip4\/11\.100\.0\.11\/tcp\/4002\b/,
     );
+    // MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at
+    // its mesh address and announces it nowhere" — pub1 runs with
+    // FIPS_IPV6=on so the node binds its mesh listener on the mesh
+    // address at net's FIPS_IPV6_WEBRTC_PORT.
+    expect(pub1Line!, 'FIPS_IPV6=on on pub1').toMatch(/\bFIPS_IPV6=on\b/);
   }, 30_000);
 
   // MESH_INTERFACE → NAT — "a private node … takes a relay reservation on

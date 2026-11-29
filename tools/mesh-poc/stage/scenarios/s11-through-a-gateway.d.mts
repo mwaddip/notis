@@ -6,8 +6,7 @@ export declare function parseDigShortAaaa(stdout: string | Buffer): string | nul
 export declare function firstContactMultiaddrFromIdentity(
   identity: unknown,
   poolAddr: string,
-  webrtcPort: number,
-): string;
+): Promise<string>;
 export declare function pickSocatPid(psOutput: string, device: string): number | null;
 export declare function applyFaults(log: unknown, topology: unknown): void;
 export declare function tcpDialIpv6(

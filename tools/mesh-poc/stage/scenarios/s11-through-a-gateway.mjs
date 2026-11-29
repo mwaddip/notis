@@ -196,24 +196,23 @@ export function parseDigShortAaaa(stdout) {
 /**
  * MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its
  * mesh address and announces it nowhere" — the client's first-contact
- * multiaddr for pub1: the pool address the gateway's DNS answered, the
- * fixed WebRTC-direct UDP port `FIPS_IPV6_WEBRTC_PORT`, the certhash
- * from pub1's own WebRTC-direct address (identities.json or
- * `/mesh/identity`), and pub1's peer id. Pure, no I/O: the caller hands
- * the parsed identity and the DNS answer. Throws when the identity
- * carries no WebRTC-direct address with a certhash, or no `/p2p/<peer
- * id>` trailer, so the scenario names the defect in its own words.
+ * multiaddr for pub1: the pool address the gateway's DNS answered,
+ * `@dagsocial/net`'s `FIPS_IPV6_WEBRTC_PORT`, the certhash from pub1's
+ * own WebRTC-direct address (`identities.json` or `/mesh/identity`),
+ * and pub1's peer id. The caller hands the parsed identity and the DNS
+ * answer; the port comes from net, so the scenario's dialled port is
+ * net's constant and nothing else. Throws when the identity carries no
+ * WebRTC-direct address with a certhash, or no `/p2p/<peer id>`
+ * trailer, so the scenario names the defect in its own words.
  */
-export function firstContactMultiaddrFromIdentity(identity, poolAddr, webrtcPort) {
+export async function firstContactMultiaddrFromIdentity(identity, poolAddr) {
   if (identity === null || typeof identity !== 'object') {
     throw new Error('identity is not an object');
   }
   if (typeof poolAddr !== 'string' || poolAddr === '') {
     throw new Error('poolAddr empty');
   }
-  if (!Number.isInteger(webrtcPort) || webrtcPort <= 0 || webrtcPort > 65535) {
-    throw new Error(`webrtcPort out of range: ${webrtcPort}`);
-  }
+  const { FIPS_IPV6_WEBRTC_PORT } = await import('@dagsocial/net');
   const addrs = Array.isArray(identity.multiaddrs) ? identity.multiaddrs : [];
   let certhash = null;
   let peerIdStr = null;
@@ -232,7 +231,7 @@ export function firstContactMultiaddrFromIdentity(identity, poolAddr, webrtcPort
   if (certhash === null || peerIdStr === null) {
     throw new Error('identity carries no /webrtc-direct/certhash/.../p2p/<id>');
   }
-  return `/ip6/${poolAddr}/udp/${webrtcPort}/webrtc-direct/certhash/${certhash}/p2p/${peerIdStr}`;
+  return `/ip6/${poolAddr}/udp/${FIPS_IPV6_WEBRTC_PORT}/webrtc-direct/certhash/${certhash}/p2p/${peerIdStr}`;
 }
 
 /**
@@ -367,17 +366,6 @@ export async function run(ctx) {
   if (pub1Npub === null) {
     throw new Error(`s11: ${ACCESS_HOST} /mesh/identity carries no /fips/<npub>/p2p/<peer id>`);
   }
-  // FIPS_IPV6_WEBRTC_PORT is the port the node's listener binds inside
-  // its mesh address (`MESH_INTERFACE → FIPS → "The node listens for
-  // WebRTC-direct at its mesh address"`); read it from the topology so
-  // a single source of truth stays.
-  const webrtcPort = pub1Row.fipsIpv6WebrtcPort
-    ?? ctx.topology.hosts[ACCESS_HOST]?.mesh?.fipsIpv6WebrtcPort
-    ?? null;
-  if (!Number.isInteger(webrtcPort)) {
-    throw new Error(`s11: topology lacks ${ACCESS_HOST}.mesh.fipsIpv6WebrtcPort`);
-  }
-
   const minerEntry = findPid(ctx.pids?.pids, 'miner-steady');
   let pausedPids = [];
   const lanNs = `notismesh-${LAN_HOST}`;
@@ -417,7 +405,7 @@ export async function run(ctx) {
       if (typeof poolAnswer !== 'string') {
         return { verdict: 'FAIL', measurement: { reason: 'step 1 did not answer with a pool address' } };
       }
-      const firstContact = firstContactMultiaddrFromIdentity(pub1Row, poolAnswer, webrtcPort);
+      const firstContact = await firstContactMultiaddrFromIdentity(pub1Row, poolAnswer);
       const probes = [];
       for (const probePath of PROBE_PATHS) {
         const directUrl = `http://127.0.0.1:${pub1HttpPort}${probePath}`;
@@ -503,7 +491,7 @@ export async function run(ctx) {
       // carries the same bytes a direct read sees.
       const directUrl = `http://127.0.0.1:${pub1HttpPort}/blocks/current`;
       const direct = readDirect(pub1Ns, directUrl);
-      const firstContact = firstContactMultiaddrFromIdentity(pub1Row, poolAnswer, webrtcPort);
+      const firstContact = await firstContactMultiaddrFromIdentity(pub1Row, poolAnswer);
       const argv = [
         ctx.nodeBin, join(ctx.outDir, '..', 'lib', 'ipv6-client.mjs'),
         '--notis-id', pub1Row.notisId,
