@@ -177,10 +177,11 @@ export const FIPS_IPV6_PATH_MTU: 1203 = 1203;
 /**
  * MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh
  * address and announces it nowhere" — the UDP port of the WebRTC-direct
- * listener at the mesh address; the boxes' WebRTC-direct port, which a
- * client dials at a `.fips` answer.
+ * listener at the mesh address, the mesh listener's alone: no other
+ * WebRTC-direct listen of the box takes it. A client dials it at a `.fips`
+ * answer.
  */
-export const FIPS_IPV6_WEBRTC_PORT: 9733 = 9733;
+export const FIPS_IPV6_WEBRTC_PORT: 9734 = 9734;
 
 /**
  * MESH_INTERFACE → FIPS → "The node answers; it opens nothing" — the most
