@@ -5811,7 +5811,10 @@ its actual reach.
 | `FIPS_PUBLIC` | `operational` | `off` | `on` or `off`; `on` links the mesh node to the public FIPS mesh (`MESH_INTERFACE → FIPS → "A node peers with the public FIPS mesh when its operator turns it on"`); refused without `MESH_ROLE` |
 | `FIPS_PUBLIC_PEERS` | `operational` | the built-in list (`MESH_INTERFACE → FIPS → "The built-in list is the public test nodes"`) | Comma-separated `<npub>@<host>[:<port>]`, the port `FIPS_UDP_DEFAULT_PORT` where none is named and a bracketed IPv6 host as `MESH_STUN` reads one; replaces the built-in list; at most `FIPS_PUBLIC_PEERS_MAX` entries; refused unless `FIPS_PUBLIC=on` |
 | `FIPS_UDP_LISTEN` | `operational` | `""` | `<ip>:<port>` or `[<ip6>]:<port>` the node accepts public FIPS links on (`MESH_INTERFACE → FIPS → "A node may accept public links"`); unset, it links with no address it did not dial; refused unless `FIPS_PUBLIC=on` |
-| `FIPS_IPV6` | `operational` | `off` | `on` or `off`; `on` makes the mesh node an IPv6 host at its mesh address (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its operator turns it on"`); refused without `MESH_ROLE` and on any platform but Linux; apart from `FIPS_PUBLIC` |
+| `FIPS_IPV6` | `operational` | `off` | `on` or `off`; `on` makes the mesh node an IPv6 host at its mesh address (`MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh when its operator turns it on"`); refused without `MESH_ROLE` and on any platform but Linux; refused where `MESH_LISTEN`, `MESH_STUN` or `FIPS_UDP_LISTEN` binds UDP port `FIPS_IPV6_WEBRTC_PORT` on any address, the message naming the setting and its value (`MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh address and announces it nowhere"`); apart from `FIPS_PUBLIC` |
+
+> ⚠ **AHEAD OF CODE (2026-11-29).** The node starts with `FIPS_IPV6=on` and a UDP listen on `FIPS_IPV6_WEBRTC_PORT`:
+> the row above's port refusal leads `packages/node/src/config.ts` (AU1, the mesh listener's port).
 
 **The key file is named for the store.** Nodes whose stores share a directory — a mesh of test nodes, `node-1.db`
 beside `node-2.db` — hold a key each with no setting of their own, and a wipe that removes the store's files,
@@ -5897,17 +5900,29 @@ its directory.
 store and no seeds — under the build host's Node, the Windows build under the `node.exe` it carries — and fails
 unless the node answers `GET /blocks/current`.
 
+> ⚠ **AHEAD OF CODE (2026-11-29).** The `.deb` depends on `nodejs (>= 24)` and `socat` alone and suggests nothing: the
+> relations below lead `scripts/build-deb.sh`'s control block, the install command `README.md`'s `.deb` row, and the
+> next paragraph's firewall sentence the `node.env` template's `FIPS_IPV6` comment (AU1, the mesh listener's port).
+
 **The `.deb` and the tarball run the system's Node; the Windows installer carries its own.** The `.deb` depends on
-`nodejs (>= 24)` and `socat`; the tarball's `run.sh` and `run-miner.sh` run the `node` on the `PATH`, and stop with one line
+`nodejs (>= 24)`, `socat`, `iproute2`, `systemd` — its postinst runs `systemctl` and it ships units alone — and the C and
+C++ runtime libraries its native modules link, at the versions `dpkg-shlibdeps` reads from them when the package is
+built; it suggests `iw`, `network-manager`, `dnsmasq-base` and `nftables`, the access-point tool's (→ The access-point
+tool), which apt leaves out unless asked — a recommendation apt would install by default, putting NetworkManager on
+every server. It installs with `apt install ./dagsocial-node_<version>_<arch>.deb`, which installs what it depends on;
+`dpkg -i` leaves it unconfigured where any is missing. Node 24 comes from NodeSource's repository, Debian's own `nodejs`
+being older. The tarball's `run.sh` and `run-miner.sh` run the `node` on the `PATH`, and stop with one line
 naming its version where it is older than 24. The Windows installer carries `node.exe`:
 `scripts/windows/build-bundle.ps1` downloads the build host's Node version from `https://nodejs.org/dist/` over HTTPS
 and checks no checksum — the official source is trusted as served.
 
 **The IPv6 host runs `socat` and `ip`, and needs `CAP_NET_ADMIN`.** `FIPS_IPV6=on` (`MESH_INTERFACE → FIPS → "A node is
-an IPv6 host on the mesh when its operator turns it on"`) has the node make a TUN device with iproute2's `ip`, which
-every Debian install carries, and run `socat` on it under util-linux's `setpriv`, which Debian marks Essential (MESH_INTERFACE
-→ FIPS → "A TUN device `socat` holds carries the packets"); the root unit holds the capability (→ "The packaged services run
-as root, unsandboxed, by choice"). The tarball names neither — its node, with the setting on and no `socat`, runs
+an IPv6 host on the mesh when its operator turns it on"`) has the node make a TUN device with iproute2's `ip` and run
+`socat` on it under util-linux's `setpriv`, which Debian marks Essential (MESH_INTERFACE → FIPS → "A TUN device `socat`
+holds carries the packets"); the root unit holds the capability (→ "The packaged services run as root, unsandboxed, by
+choice"). The packets the mesh delivers reach the kernel through `notis0`, where the host's firewall judges them as any
+input: a firewall that drops input by default admits UDP `FIPS_IPV6_WEBRTC_PORT` in on `notis0`, and the `.deb`'s
+`node.env` says so beside `FIPS_IPV6`. The tarball names neither `socat` nor `ip` — its node, with the setting on and no `socat`, runs
 without the IPv6 host (`MESH_INTERFACE → FIPS → "A failed IPv6 host never stops the node"`) — and the Windows installer
 carries neither, the setting refused there.
 
@@ -5928,11 +5943,16 @@ system's Node; the package's install and upgrade never run it, so a box that nev
 It runs as root alone — any other user is refused — with three commands: `setup`, `status` and `remove`. Each step it
 takes is one an operator can take by hand, and the documentation names each.
 
+> ⚠ **AHEAD OF CODE (2026-11-29).** `setup` can add its WebRTC-direct listen on `FIPS_IPV6_WEBRTC_PORT`: step 1's port
+> rule below leads `packages/node/src/access-point/plan.ts` (AU1, the mesh listener's port).
+
 **`setup` turns a box into an access point, in order**, printing each step as it takes it:
 
 1. **The node's mesh role.** A node with no `MESH_ROLE` becomes `private`; a `private` node keeps its role and its
-   `MESH_LISTEN`, the access point's WebRTC-direct address added where the list names none the access point reaches;
-   a `public` node is refused, saying why — a public node lists no local addresses (→ Configuration → "A mesh node
+   `MESH_LISTEN`, the access point's WebRTC-direct address added where the list names none the access point reaches —
+   on the first UDP port from 9733 up that no listen in the list uses, of any transport, and that is not
+   `FIPS_IPV6_WEBRTC_PORT` (MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh address and
+   announces it nowhere"); a `public` node is refused, saying why — a public node lists no local addresses (→ Configuration → "A mesh node
    prints its identity line").
 2. **The radio.** `iw` must list a client link and an access point in one interface combination; a radio that does
    not is refused, saying so.
