@@ -61,8 +61,8 @@ describe('stage scripts link under plain Node', () => {
       'hostile-upstream.mjs', 'cdp.mjs', 'page-server.mjs', 'dns-log.mjs']) {
       expect(ENTRIES).toContain(name);
     }
-    expect(ENTRIES.filter((e) => e.startsWith('scenarios/')).length).toBeGreaterThanOrEqual(8);
-    expect(ENTRIES.filter((e) => e.startsWith('lib/')).length).toBeGreaterThanOrEqual(15);
+    expect(ENTRIES.filter((e) => e.startsWith('scenarios/')).length).toBeGreaterThanOrEqual(12);
+    expect(ENTRIES.filter((e) => e.startsWith('lib/')).length).toBeGreaterThanOrEqual(19);
   });
 
   it.each(ENTRIES)('%s', (entry) => {

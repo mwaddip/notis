@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// MESH_INTERFACE → Acceptance — the entry point for the nine
-// scenarios. `stage:run [s1 ... s9]` runs the named scenarios in the
-// order given (default: all nine, in order). Each scenario writes
+// MESH_INTERFACE → Acceptance — the entry point for the twelve
+// scenarios. `stage:run [s1 ... s12]` runs the named scenarios in the
+// order given (default: all twelve, in order). Each scenario writes
 // `stage/out/scenarios/<name>.json` with every step's verdict and the
 // measurement it rests on, and a per-scenario fault log. `--dry-run`
 // prints every fault each scenario would apply inside `notismesh-*`
@@ -28,6 +28,7 @@ import * as s8 from './scenarios/s8-prove-once.mjs';
 import * as s9 from './scenarios/s9-through-one-node.mjs';
 import * as s10 from './scenarios/s10-through-a-stranger.mjs';
 import * as s11 from './scenarios/s11-through-a-gateway.mjs';
+import * as s12 from './scenarios/s12-by-its-name.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = dirname(HERE);
@@ -49,6 +50,7 @@ const SCENARIOS = {
   s9,
   s10,
   s11,
+  s12,
 };
 
 function parseArgs(argv) {
