@@ -74,6 +74,24 @@ describe('ownCerthashes', () => {
       ),
     ).toBeNull();
   });
+
+  it.fails('skips an own address with no certhash and answers the next own address\'s certhashes', () => {
+    expect(
+      ownCerthashes(
+        [`/ip4/1.2.3.4/udp/9733/webrtc-direct/p2p/${PEER_A}`],
+        PEER_A,
+      ),
+    ).toBeNull();
+    expect(
+      ownCerthashes(
+        [
+          `/ip4/1.2.3.4/udp/9733/webrtc-direct/p2p/${PEER_A}`,
+          `/ip4/5.6.7.8/udp/9733/webrtc-direct/certhash/${CH_1}/p2p/${PEER_A}`,
+        ],
+        PEER_A,
+      ),
+    ).toEqual([CH_1]);
+  });
 });
 
 describe('isMeshAnswer', () => {
