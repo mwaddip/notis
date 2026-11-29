@@ -1,3 +1,35 @@
+diff --git a/dist/src/private-to-public/listener.js b/dist/src/private-to-public/listener.js
+index 2681155a80124de75d6923ae5325b97a783a4e18..49be524308db894ea961b666359c95ab9079caa7 100644
+--- a/dist/src/private-to-public/listener.js
++++ b/dist/src/private-to-public/listener.js
+@@ -91,7 +91,7 @@ export class WebRTCDirectListener extends TypedEventEmitter {
+                 .then(async () => {
+                 return stunListener(host, port, this.log, (serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort) => {
+                     const signal = this.components.upgrader.createInboundAbortSignal(this.shutdownController.signal);
+-                    this.incomingConnection(serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort, signal)
++                    this.incomingConnection(serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort, signal, listener.port)
+                         .catch(err => {
+                         this.log.error('error processing incoming STUN request - %e', err);
+                     })
+@@ -110,7 +110,7 @@ export class WebRTCDirectListener extends TypedEventEmitter {
+         };
+         return listener;
+     }
+-    async incomingConnection(serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort, signal) {
++    async incomingConnection(serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort, signal, listenerPort) {
+         const key = `${remoteHost}:${remotePort}:${serverUfrag}:${clientUfrag}`;
+         let peerConnection = this.connections.get(key);
+         if (peerConnection != null) {
+@@ -127,7 +127,8 @@ export class WebRTCDirectListener extends TypedEventEmitter {
+             events: this.metrics?.listenerEvents,
+             log: this.log,
+             dataChannel: this.init.dataChannel,
+-            maxEarlyStreams: this.init.maxEarlyStreams
++            maxEarlyStreams: this.init.maxEarlyStreams,
++            listenerPort
+         });
+         peerConnection = results.peerConnection;
+         this.connections.set(key, peerConnection);
 diff --git a/dist/src/private-to-public/transport.js b/dist/src/private-to-public/transport.js
 index 72526c0fb695fabbd7f943ca214aeab9c5866ae5..cc776d85721ef055e7926ba267eb5e6640fe0035 100644
 --- a/dist/src/private-to-public/transport.js
@@ -64,6 +96,95 @@ index 72526c0fb695fabbd7f943ca214aeab9c5866ae5..cc776d85721ef055e7926ba267eb5e66
          return {
              pem: cert.toString('pem'),
              certhash: base64url.encode((await sha256.digest(new Uint8Array(cert.rawData))).bytes)
+diff --git a/dist/src/private-to-public/utils/get-rtcpeerconnection.d.ts b/dist/src/private-to-public/utils/get-rtcpeerconnection.d.ts
+index f82289828817ee3f241942819e28a60575b573af..c961523276a02b23cb742d6065fba78b2f9041bc 100644
+--- a/dist/src/private-to-public/utils/get-rtcpeerconnection.d.ts
++++ b/dist/src/private-to-public/utils/get-rtcpeerconnection.d.ts
+@@ -27,6 +27,7 @@ export interface CreateDialerRTCPeerConnectionOptions {
+     dataChannel?: DataChannelOptions;
+     maxEarlyStreams?: number;
+     pwd?: string;
++    listenerPort?: number;
+ }
+ export declare function createDialerRTCPeerConnection(role: 'client', ufrag: string, options?: CreateDialerRTCPeerConnectionOptions): Promise<{
+     peerConnection: globalThis.RTCPeerConnection;
+diff --git a/dist/src/private-to-public/utils/get-rtcpeerconnection.js b/dist/src/private-to-public/utils/get-rtcpeerconnection.js
+index 87059a134d23f76a5b1345efb658af8287e85570..68497668b4512f9c8661b63433034dc3e6cca099 100644
+--- a/dist/src/private-to-public/utils/get-rtcpeerconnection.js
++++ b/dist/src/private-to-public/utils/get-rtcpeerconnection.js
+@@ -92,19 +92,31 @@ export async function createDialerRTCPeerConnection(role, ufrag, options = {}) {
+     }
+     const rtcConfig = typeof options.rtcConfiguration === 'function' ? await options.rtcConfiguration() : options.rtcConfiguration;
+     const pwd = options.pwd ?? ufrag;
++    // Tie a server PeerConnection to the mux its STUN request arrived on.
++    // libjuice's `enableIceUdpMux: true` with no port attaches the agent
++    // to the first mux in the process, so a listener on a second port
++    // answers its connections out of the first; `portRangeBegin` and
++    // `portRangeEnd` set to the listener's bound port key the agent to
++    // that mux. libp2p's reuse rule keeps one mux per port across
++    // families, so port alone picks the mux.
++    const peerConnectionConfig = {
++        disableFingerprintVerification: true,
++        disableAutoNegotiation: true,
++        certificatePemFile: options.certificate.pem,
++        keyPemFile: options.certificate.privateKey,
++        enableIceUdpMux: role === 'server',
++        maxMessageSize: MAX_MESSAGE_SIZE,
++        iceServers: mapIceServers(rtcConfig?.iceServers ?? DEFAULT_ICE_SERVERS.map(urls => ({ urls })))
++    };
++    if (role === 'server' && typeof options.listenerPort === 'number' && options.listenerPort > 0) {
++        peerConnectionConfig.portRangeBegin = options.listenerPort;
++        peerConnectionConfig.portRangeEnd = options.listenerPort;
++    }
+     const peerConnection = new DirectRTCPeerConnection({
+         ...rtcConfig,
+         ufrag,
+         pwd,
+-        peerConnection: new PeerConnection(`${role}-${Date.now()}`, {
+-            disableFingerprintVerification: true,
+-            disableAutoNegotiation: true,
+-            certificatePemFile: options.certificate.pem,
+-            keyPemFile: options.certificate.privateKey,
+-            enableIceUdpMux: role === 'server',
+-            maxMessageSize: MAX_MESSAGE_SIZE,
+-            iceServers: mapIceServers(rtcConfig?.iceServers ?? DEFAULT_ICE_SERVERS.map(urls => ({ urls })))
+-        })
++        peerConnection: new PeerConnection(`${role}-${Date.now()}`, peerConnectionConfig)
+     });
+     const muxerFactory = new DataChannelMuxerFactory({
+         // @ts-expect-error https://github.com/murat-dogan/node-datachannel/pull/370
+diff --git a/src/private-to-public/listener.ts b/src/private-to-public/listener.ts
+index 8ef41f1258cd7ebdcd362ad64eaa5f1b96bfc3f7..7b7466b80c13ba71c14993a40a4fc0364027b1ca 100644
+--- a/src/private-to-public/listener.ts
++++ b/src/private-to-public/listener.ts
+@@ -150,7 +150,7 @@ export class WebRTCDirectListener extends TypedEventEmitter<ListenerEvents> impl
+           return stunListener(host, port, this.log, (serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort) => {
+             const signal = this.components.upgrader.createInboundAbortSignal(this.shutdownController.signal)
+ 
+-            this.incomingConnection(serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort, signal)
++            this.incomingConnection(serverUfrag, clientUfrag, clientPwd, remoteHost, remotePort, signal, listener.port)
+               .catch(err => {
+                 this.log.error('error processing incoming STUN request - %e', err)
+               })
+@@ -171,7 +171,7 @@ export class WebRTCDirectListener extends TypedEventEmitter<ListenerEvents> impl
+     return listener
+   }
+ 
+-  private async incomingConnection (serverUfrag: string, clientUfrag: string, clientPwd: string | undefined, remoteHost: string, remotePort: number, signal: AbortSignal): Promise<void> {
++  private async incomingConnection (serverUfrag: string, clientUfrag: string, clientPwd: string | undefined, remoteHost: string, remotePort: number, signal: AbortSignal, listenerPort?: number): Promise<void> {
+     const key = `${remoteHost}:${remotePort}:${serverUfrag}:${clientUfrag}`
+     let peerConnection = this.connections.get(key)
+ 
+@@ -192,7 +192,8 @@ export class WebRTCDirectListener extends TypedEventEmitter<ListenerEvents> impl
+       events: this.metrics?.listenerEvents,
+       log: this.log,
+       dataChannel: this.init.dataChannel,
+-      maxEarlyStreams: this.init.maxEarlyStreams
++      maxEarlyStreams: this.init.maxEarlyStreams,
++      listenerPort
+     })
+     peerConnection = results.peerConnection
+ 
 diff --git a/src/private-to-public/transport.ts b/src/private-to-public/transport.ts
 index 329733188e07a09d7c1b58230227cce53f228236..2098b96977807bcc51b874f1b62f8ea1e8d41e53 100644
 --- a/src/private-to-public/transport.ts
@@ -135,3 +256,62 @@ index 329733188e07a09d7c1b58230227cce53f228236..2098b96977807bcc51b874f1b62f8ea1
  
      return {
        pem: cert.toString('pem'),
+diff --git a/src/private-to-public/utils/get-rtcpeerconnection.ts b/src/private-to-public/utils/get-rtcpeerconnection.ts
+index 9c40ad67df03d66c5efe09441de5c63c95d2747c..d5b06df52ee54d58df16e383b7a8ffaba234149a 100644
+--- a/src/private-to-public/utils/get-rtcpeerconnection.ts
++++ b/src/private-to-public/utils/get-rtcpeerconnection.ts
+@@ -110,6 +110,12 @@ export interface CreateDialerRTCPeerConnectionOptions {
+   dataChannel?: DataChannelOptions
+   maxEarlyStreams?: number
+   pwd?: string
++  // The UDP port the server listener bound to for this inbound
++  // connection; libjuice keys the mux by port when `enableIceUdpMux`
++  // is set, so a server PeerConnection with `portRangeBegin` and
++  // `portRangeEnd` equal to this answers out of the mux the request
++  // arrived on. Leaving it undefined is the unpatched behaviour.
++  listenerPort?: number
+ }
+ 
+ export async function createDialerRTCPeerConnection (role: 'client', ufrag: string, options?: CreateDialerRTCPeerConnectionOptions): Promise<{ peerConnection: globalThis.RTCPeerConnection, muxerFactory: DataChannelMuxerFactory }>
+@@ -133,19 +139,32 @@ export async function createDialerRTCPeerConnection (role: 'client' | 'server',
+   const rtcConfig = typeof options.rtcConfiguration === 'function' ? await options.rtcConfiguration() : options.rtcConfiguration
+   const pwd = options.pwd ?? ufrag
+ 
++  // Tie a server PeerConnection to the mux its STUN request arrived on.
++  // libjuice's `enableIceUdpMux: true` with no port attaches the agent
++  // to the first mux in the process, so a listener on a second port
++  // answers its connections out of the first; `portRangeBegin` and
++  // `portRangeEnd` set to the listener's bound port key the agent to
++  // that mux. libp2p's reuse rule keeps one mux per port across
++  // families, so port alone picks the mux.
++  const peerConnectionConfig: Record<string, unknown> = {
++    disableFingerprintVerification: true,
++    disableAutoNegotiation: true,
++    certificatePemFile: options.certificate.pem,
++    keyPemFile: options.certificate.privateKey,
++    enableIceUdpMux: role === 'server',
++    maxMessageSize: MAX_MESSAGE_SIZE,
++    iceServers: mapIceServers(rtcConfig?.iceServers ?? DEFAULT_ICE_SERVERS.map(urls => ({ urls })))
++  }
++  if (role === 'server' && typeof options.listenerPort === 'number' && options.listenerPort > 0) {
++    peerConnectionConfig.portRangeBegin = options.listenerPort
++    peerConnectionConfig.portRangeEnd = options.listenerPort
++  }
++
+   const peerConnection = new DirectRTCPeerConnection({
+     ...rtcConfig,
+     ufrag,
+     pwd,
+-    peerConnection: new PeerConnection(`${role}-${Date.now()}`, {
+-      disableFingerprintVerification: true,
+-      disableAutoNegotiation: true,
+-      certificatePemFile: options.certificate.pem,
+-      keyPemFile: options.certificate.privateKey,
+-      enableIceUdpMux: role === 'server',
+-      maxMessageSize: MAX_MESSAGE_SIZE,
+-      iceServers: mapIceServers(rtcConfig?.iceServers ?? DEFAULT_ICE_SERVERS.map(urls => ({ urls })))
+-    })
++    peerConnection: new PeerConnection(`${role}-${Date.now()}`, peerConnectionConfig as ConstructorParameters<typeof PeerConnection>[1])
+   })
+ 
+   const muxerFactory = new DataChannelMuxerFactory({

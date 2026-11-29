@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -615,8 +615,19 @@ describe('stage up --dry-run', () => {
       // Chromium, Pebble and the stranger FIPS daemon are external
       // binaries, not Node — they still pass through the `sudo -u
       // <user> -- env` wrap, but the final executable is their own
-      // absolute path.
-      expect(line, line).toMatch(new RegExp(`sudo -u ${user} --`));
+      // absolute path. MESH_INTERFACE → Acceptance → "Through a gateway"
+      // — the gateway's daemon and `fips-gateway` need TUN and nftables,
+      // which the invoking user cannot do with `sudo -u`, so the two
+      // run as root and are the one exception the user-wrap rule
+      // carries. pub1 with `FIPS_IPV6=on` runs through `setpriv
+      // --reuid=<user> ... --ambient-caps=+net_admin`, which names the
+      // invoking user in a different form (`MESH_INTERFACE → FIPS → "A
+      // node is an IPv6 host on the mesh when its operator turns it
+      // on"`).
+      if (line.startsWith('[spawn:fips:gateway')) continue;
+      const userWrap = new RegExp(`sudo -u ${user} --`);
+      const capsWrap = new RegExp(`setpriv --reuid=${user} --regid=${user}`);
+      expect(line, line).toSatisfy((l: string) => userWrap.test(l) || capsWrap.test(l));
       if (line.startsWith('[spawn:chromium]') || line.startsWith('[spawn:pebble]')) continue;
       if (line.startsWith('[spawn:fips:')) continue;
       expect(line, `spawn must name an absolute Node 24 binary: ${line}`).toContain(nodeAbs);
@@ -1247,6 +1258,106 @@ describe('stage up --dry-run', () => {
     // only names what up itself recorded.
     expect(stdout, 'teardown report').toMatch(/\[teardown complete\]/);
   }, 30_000);
+
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — `fips-gateway`
+  // refuses to start without `fips0`: v0.5.3 reads the TUN device and
+  // errors `fips0 interface not found — is the FIPS daemon running?`
+  // The release's own `fips-gateway.service` runs an `ExecStartPre`
+  // waiter for up to 30 s for exactly that; the stage does the same
+  // check through `waitWithTail`, so the plan's order is daemon spawn
+  // → (control socket, fips0) waits → `fips-gateway` spawn.
+  it('the gateway daemon\'s control-socket and fips0 waits come between the daemon spawn and fips-gateway\'s', () => {
+    runDryOnce();
+    const daemonSpawnIdx = out.search(/\[spawn:fips:gateway-daemon\]/);
+    const fipsctlWaitIdx = out.search(/\[wait\] fips:gateway-daemon answers (?:sudo ip netns exec notismesh-gateway )?fipsctl/);
+    const fips0WaitIdx = out.search(/\[wait\] gateway namespace holds the TUN device fips0/);
+    const gatewaySpawnIdx = out.search(/\[spawn:fips:gateway\] /);
+    expect(daemonSpawnIdx, 'daemon spawn is recorded').toBeGreaterThan(-1);
+    expect(fipsctlWaitIdx, 'fipsctl wait is recorded').toBeGreaterThan(-1);
+    expect(fips0WaitIdx, 'fips0 wait is recorded').toBeGreaterThan(-1);
+    expect(gatewaySpawnIdx, 'fips-gateway spawn is recorded').toBeGreaterThan(-1);
+    expect(fipsctlWaitIdx, 'control-socket wait comes after the daemon spawn').toBeGreaterThan(daemonSpawnIdx);
+    expect(fips0WaitIdx, 'fips0 wait comes after the daemon spawn').toBeGreaterThan(daemonSpawnIdx);
+    expect(gatewaySpawnIdx, 'fips-gateway spawn comes after the fipsctl wait').toBeGreaterThan(fipsctlWaitIdx);
+    expect(gatewaySpawnIdx, 'fips-gateway spawn comes after the fips0 wait').toBeGreaterThan(fips0WaitIdx);
+  }, 30_000);
+
+  // MESH_INTERFACE → Acceptance → "Through a gateway" — the gateway
+  // daemon runs as root (TUN), so its control socket is root-owned;
+  // `fipsctl -s <sock>` run as the invoking user is refused with
+  // `Permission denied (os error 13)`. The recorded readiness wait
+  // reads `sudo ip netns exec <ns> fipsctl -s …` (root in the
+  // namespace, no `sudo -u`); the stranger's wait stays as the user.
+  it('the gateway daemon\'s fipsctl readiness runs as root in the gateway\'s namespace', () => {
+    runDryOnce();
+    const gatewayWait = out.split('\n').find((l) => /\[wait\] fips:gateway-daemon answers/.test(l));
+    expect(gatewayWait, 'the gateway daemon\'s readiness wait is recorded').toBeDefined();
+    expect(gatewayWait, gatewayWait ?? '<no wait>').toMatch(/sudo ip netns exec notismesh-gateway fipsctl /);
+    expect(gatewayWait, 'no sudo -u on the gateway\'s fipsctl').not.toMatch(/sudo -u /);
+    const strangerWait = out.split('\n').find((l) => /\[wait\] fips:stranger answers/.test(l));
+    expect(strangerWait, 'the stranger\'s readiness wait is recorded').toBeDefined();
+    // The stranger's daemon runs as the invoking user, so its wait
+    // stays as `execIn` (no `sudo ip netns exec` prefix in the
+    // recorded text, since `recordWait` only names the shape of the
+    // check, not the wrapper — this guards that it has not been
+    // changed to the root form by mistake).
+    expect(strangerWait, strangerWait ?? '<no wait>').not.toMatch(/sudo ip netns exec /);
+  }, 30_000);
+
+  // MESH_INTERFACE → Acceptance → "Through a gateway" / "Through a
+  // stranger" — the daemon control sockets must not depend on the
+  // repo checkout's depth: `SUN_LEN` caps a bind path at 108 bytes,
+  // and main's gate worktrees under `/tmp/claude-1000/…/wt-<rev>/`
+  // pushed a per-checkout `<repo>/tools/mesh-poc/stage/out/<host>/
+  // rundir/fips/control.sock` past that bound. A dry-run from a copy
+  // of the stage under a very long base path still reaches pub1's
+  // spawn line (and the gateway's), which it did not before, since
+  // the sockets live under `/tmp/notismesh/<host>/control.sock` —
+  // short, stable, path-independent.
+  it('a dry-run from a long-path checkout reaches pub1\'s spawn (socket paths stay under SUN_LEN)', () => {
+    // 180 bytes of base dir, plus `wt-<rev>` + the stage path, so the
+    // old per-checkout `rundir/fips/control.sock` would be well over
+    // 108 bytes. The test runs on a copy — the real repo is untouched.
+    const base = mkdtempSync(join(tmpdir(), 'deep-'.padEnd(180, 'a')));
+    try {
+      const stageCopy = join(base, 'tools', 'mesh-poc', 'stage');
+      cpSync(STAGE_DIR, stageCopy, {
+        recursive: true,
+        filter: (src) => !/[\\/]stage[\\/](out|out\.prev|cache)([\\/]|$)/.test(src),
+      });
+      // up.mjs imports `@dagsocial/*`, `@libp2p/*`, `@noble/curves`
+      // and others; Node walks up from `up.mjs` for `node_modules`.
+      // pnpm symlinks the direct deps into `tools/mesh-poc/node_modules/`
+      // (per the workspace layout), so the symlink goes at the copy's
+      // own `tools/mesh-poc/node_modules`.
+      symlinkSync(join(PACKAGE_ROOT, 'node_modules'), join(stageCopy, '..', 'node_modules'));
+      const upCopy = join(stageCopy, 'up.mjs');
+      const res = spawnSync(process.execPath, [upCopy, '--dry-run'], {
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      // `up.mjs` exits 0 on a clean dry-run; the socket paths now stay
+      // under `SUN_LEN`, so the pre-fix `[failure] controlSocketPath is
+      // N bytes, over SUN_LEN (108): …` is gone and every planned step
+      // is printed, pub1's spawn among them.
+      expect(res.status, `exit (stderr: ${res.stderr})`).toBe(0);
+      expect(res.stdout, 'pub1 spawn line present').toMatch(/\[spawn:notis:pub1\]/);
+      expect(res.stdout, 'fips:gateway-daemon spawn line present').toMatch(/\[spawn:fips:gateway-daemon\]/);
+      expect(res.stdout, 'no SUN_LEN failure').not.toMatch(/\[failure\].*SUN_LEN/);
+      // The socket paths that landed in the recorded `[wait]` lines
+      // stay under the bound — the actual check `SUN_LEN` walls.
+      const gwWait = res.stdout.split('\n').find((l) => /\[wait\] fips:gateway-daemon/.test(l));
+      const strWait = res.stdout.split('\n').find((l) => /\[wait\] fips:stranger/.test(l));
+      expect(gwWait, 'gateway wait recorded').toBeDefined();
+      expect(strWait, 'stranger wait recorded').toBeDefined();
+      const gwSock = gwWait!.match(/-s (\S+)/)?.[1] ?? '';
+      const strSock = strWait!.match(/-s (\S+)/)?.[1] ?? '';
+      expect(gwSock.length, `gateway socket path "${gwSock}" under SUN_LEN`).toBeLessThanOrEqual(108);
+      expect(strSock.length, `stranger socket path "${strSock}" under SUN_LEN`).toBeLessThanOrEqual(108);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 // MESH_INTERFACE → Acceptance — "each host one devnet `@dagsocial/node` run

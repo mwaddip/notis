@@ -17,6 +17,7 @@
         "webrtcPort": 4001,
         "tcpPort": 4002,
         "stunPort": 3478,
+        "fipsIpv6WebrtcPort": 9733,
         "wss": {
           "port": 443,
           "acmeChallengePort": 5002
@@ -275,6 +276,30 @@
       "fips": {
         "udpPort": 2121
       }
+    },
+    "gateway": {
+      "_comment": "The v0.5.3 FIPS daemon beside fips-gateway, two hosts in one namespace on the internet bridge. The daemon runs TUN + DNS + UDP on the internet address, dialling the stranger as a static peer so pub1 is reached through stranger → pub1. fips-gateway exposes a pool at the LAN side and answers <npub>.fips on the LAN DNS; the LAN veth is 2001:db8:1::1/64, documentation space (RFC 3849), outside fd00::/8 and the pool. The pool is fd01::/112, the example v0.5.3's documentation uses — `gateway.pool` is required in `fips.yaml`, no default. Both run as root (TUN, nftables). MESH_INTERFACE → Acceptance → \"Through a gateway\".",
+      "role": "gateway",
+      "nat": "none",
+      "addr": "11.100.0.38",
+      "veth": "gw",
+      "gateway": {
+        "udpPort": 2121,
+        "lanAddr": "2001:db8:1::1",
+        "lanSubnet": "2001:db8:1::/64",
+        "lanVeth": "gwl",
+        "pool": "fd01::/112",
+        "dnsListen": "[2001:db8:1::1]:53",
+        "dnsUpstream": "[::1]:5354"
+      }
+    },
+    "lanclient": {
+      "_comment": "A host behind the gateway on the IPv6 LAN. Its address is 2001:db8:1::2/64; its route to the pool is via the gateway. The scenario's IPv6 client runs inside this namespace, as the invoking user; it resolves pub1's <npub>.fips at 2001:db8:1::1 and dials WebRTC-direct at the pool address the gateway answered.",
+      "role": "lanclient",
+      "nat": "gateway",
+      "parent": "gateway",
+      "lanAddr": "2001:db8:1::2",
+      "veth": "lc"
     }
   }
 }

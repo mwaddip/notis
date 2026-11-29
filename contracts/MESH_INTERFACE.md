@@ -39,7 +39,11 @@ queue's `dial-queue:calculated-addresses` progress event and its `AggregateError
 — and each is held by a case against the real libp2p, so an upgrade that moves one fails its case. **Six
 packages carry local patches** (pnpm's `patchedDependencies`, the diffs under `patches/`), each held by a case against
 the patched package: `@libp2p/webrtc`, whose certificate renewal timer re-arms past Node's timer limit (→ Transports →
-"The WebRTC-direct certificate persists"); `@libp2p/http-utils`, whose `readHeaders` hands a request's body back to its
+"The WebRTC-direct certificate persists"), and whose WebRTC-direct listener ties each inbound connection to the UDP
+port its request arrived on — unpatched, every connection takes the first listener's port, so a node with two
+WebRTC-direct listeners on different ports answers nothing on the second (measured 2026-11-28: the IPv6 host's
+listener at the mesh address beside the IPv4 one, → FIPS → "The node listens for WebRTC-direct at its mesh address and
+announces it nowhere"); `@libp2p/http-utils`, whose `readHeaders` hands a request's body back to its
 stream and whose Node-side server adapter is kept out of the browser's import path; `@libp2p/http-fetch`, whose
 request line carries the URL's query, whose string and bytes bodies keep the `content-type` the caller set, and whose
 string body is counted in UTF-8 bytes for its `content-length` — so a mesh read keeps its query and a mesh write its
@@ -408,6 +412,58 @@ accepting a link from any npub (measured 2026-11-26: all seven linked from one n
 | `test-es01` | `npub17lpmzulpc98d8ff727k6e98atxn3phzupzsqqwe54ytduym747ws4tw5zm` | `test-es01.fips.network:2121` |
 | `test-uk01` | `npub1u0z26dc4qeneu5rvwvmpfhtwh3522ed6rlgxr9jarrfnjrc6ew4qxjysrs` | `test-uk01.fips.network:2121` |
 
+**A node is an IPv6 host on the mesh when its operator turns it on.** With `FIPS_IPV6=on` (`NODE_INTERFACE →
+Configuration`) a mesh node answers at its mesh address: `fd` followed by the first 15 bytes of its FIPS node address —
+SHA-256 of its x-only key, cut to 16 bytes — the address the original FIPS daemon derives for the same key and answers
+for its `<npub>.fips` name (measured 2026-11-28 against v0.5.3). A machine behind a FIPS gateway, or with FIPS of its
+own, reaches the node there with ordinary IPv6. Off — the default — the node holds no such address. The setting is its
+own, apart from `FIPS_PUBLIC`: there is one FIPS mesh (→ "A node peers with the public FIPS mesh when its operator turns
+it on"), so a node that does not peer is reached at its mesh address through one that does. Linux alone.
+
+**IPv6 rides FSP port `FIPS_IPV6_PORT`, compressed as the original compresses it.** A datagram on that port, either
+way, carries one IPv6 packet as the format byte `0x00`, the packet's first four bytes, its next header and its hop
+limit, then everything after its 40-byte header; the addresses and the payload length come back from the session — the
+source from the sender's key, the destination from the receiver's. The node carries them on fips-ts's datagram API as
+it stands.
+
+**The node answers; it opens nothing.** It learns which key holds a mesh address from the authenticated sender of each
+datagram on `FIPS_IPV6_PORT` the filter admits (→ "From the mesh, the node's kernel sees only what the node serves
+there"), at most `FIPS_IPV6_CACHE_MAX` of them, the least recently heard leaving first, and sends a
+packet only to an address it learned so: a packet its own kernel sends to any other is answered to the kernel with
+ICMPv6 Destination Unreachable, code 3. The node makes no `.fips` lookup of its own.
+
+**From the mesh, the node's kernel sees only what the node serves there.** A packet the mesh delivers reaches the kernel
+when it is for the node's mesh address and is UDP to `FIPS_IPV6_WEBRTC_PORT` or ICMPv6 of type 1 to 4 or 128; a first
+fragment is judged by the header it carries, and a later fragment passes to the kernel, which reassembles it with the
+rest or drops it. Every other packet is dropped, so no listener the node binds to every address — its HTTP API among
+them — answers the FIPS mesh.
+
+**The node's packets fit the narrowest default path.** Its TUN device runs at MTU `FIPS_IPV6_MTU`, the IPv6 minimum,
+below which Linux takes IPv6 off an interface; a packet above `FIPS_IPV6_PATH_MTU` leaves as IPv6 fragments of at most
+that size. Measured 2026-11-28, the original FIPS daemon v0.5.3 carries packets of at most 1203 bytes on its default
+UDP link, answers its own host's larger ones with Packet Too Big and fragments none; the node's fragments of at most
+1200 bytes crossed a v0.5.3 gateway and reached its client whole. A client's own packet past 1203 bytes behind such a
+gateway stops there — the gateway's to carry.
+
+**A TUN device `socat` holds carries the packets.** The node makes the device `notis0`, persistent, with its mesh
+address, the MTU and a route for `fd00::/8`; `socat` attaches to it and moves its packets to and from the node over UDP
+on loopback, the node taking a datagram from `socat`'s own port alone. A device an earlier run left is replaced; a
+`socat` that exits is started again after a wait drawn as a node's retry is (→ The client's node list → "Retry"), the
+device and its address kept; stopping the node deletes the device. **`socat` ends with the node**: it runs under
+`setpriv --pdeathsig TERM`, so the kernel ends it when the node exits by any path — a `socat` the node outlived never
+holds the device or a socket the node passed it (libjuice opens its sockets without close-on-exec, so a `socat` started
+after libp2p inherits them; measured 2026-11-28). The node needs `CAP_NET_ADMIN`, `socat` and util-linux's `setpriv`
+(`NODE_INTERFACE → The packaged node`).
+
+**The node listens for WebRTC-direct at its mesh address and announces it nowhere.** It listens at
+`[<mesh address>]:FIPS_IPV6_WEBRTC_PORT` with the certificate it uses at its other WebRTC-direct addresses; identify, the
+identity line and the DHT carry no address of its mesh address. A client behind a gateway reaches a pool address, not
+the node's, and learns the npub from the node's FIPS address (→ "A node's FIPS address is `/fips/<npub>/p2p/<peer
+id>`").
+
+**A failed IPv6 host never stops the node.** A refused `ip` command, a missing `socat` or no `CAP_NET_ADMIN`: the node
+prints one line naming it, removes what it made, and runs on with neither the IPv6 host nor its listener.
+
 **A node's FIPS key persists.** It is `fips.key` in the mesh state directory (`NODE_INTERFACE → Configuration → "The
 mesh state directory is named for the store"`): 32 raw bytes, mode `0600`, written exclusively at first start and never
 replaced. A file of any other length, a secret fips-ts refuses, or a path that cannot be read or written stops the node
@@ -509,6 +565,11 @@ makes to either is a patch under `patches/`, as the libp2p patches are (→ Plac
 | `FIPS_LINK_DEAD_MS` | `30_000` | 30 s with nothing received ends a FIPS link — the original FIPS daemon's `node.link_dead_timeout_secs` default and floor; six of fips-ts's 5 s heartbeats, three of the original's 10 s ones |
 | `FIPS_SESSION_IDLE_MS` | `90_000` | 90 s with no application data ends a FIPS session — the original FIPS daemon's session idle timeout, so a session with one ends at both ends together |
 | `FIPS_READER_LINKS_MAX` | `1` | the links a reader holds — one, so the node a FIPS connection was routed through is the node its link rides |
+| `FIPS_IPV6_PORT` | `256` | the FSP port that carries IPv6 — the original FIPS daemon's |
+| `FIPS_IPV6_MTU` | `1280` | the node's TUN MTU — the IPv6 minimum, below which Linux takes IPv6 off an interface |
+| `FIPS_IPV6_PATH_MTU` | `1203` | the largest packet the node sends whole, a larger one leaving as fragments of at most this — the original FIPS daemon v0.5.3's largest on its default UDP link, measured 2026-11-28 |
+| `FIPS_IPV6_WEBRTC_PORT` | `9733` | the UDP port of the WebRTC-direct listener at the mesh address — the boxes' WebRTC-direct port, which a client dials at a `.fips` answer |
+| `FIPS_IPV6_CACHE_MAX` | `4096` | mesh addresses whose key a node holds — one per remote that reached it, ~82 bytes each, ~330 KB at the bound |
 
 These are local bounds and cadences, outside the constants register as the mesh's others are (`CONSTANTS → Scope`).
 
@@ -749,7 +810,7 @@ behind NAT cannot hold one.
 A stage on one machine runs the mesh end to end, its page on the client `@dagsocial/web` holds: public nodes, a node behind an endpoint-independent NAT and
 one behind a symmetric NAT, a browser behind NAT, a node on the browser's own network, an ACME test server, and hostile
 nodes — each host one devnet `@dagsocial/node` run with a mesh role, a hostile host's lie outside the node it runs.
-The mesh holds when every step of the ten scenarios passes on what it measured; a step that did not run reads
+The mesh holds when every step of the eleven scenarios passes on what it measured; a step that did not run reads
 `skipped`, never a pass.
 
 1. **No name, no hosted page.** The client reads a node's API by key from its first-contact nodes alone, over WebRTC-direct, with the
@@ -797,6 +858,11 @@ The mesh holds when every step of the ten scenarios passes on what it measured; 
     original FIPS daemon's release — reach each other over it: a browser that reaches the one alone reads the other over
     FIPS through it, its answers equal its direct HTTP answers byte for byte, and the stranger lists both nodes among its
     peers.
+11. **Through a gateway.** A host behind a FIPS gateway — the original FIPS daemon's release and its `fips-gateway` —
+    resolves a node's `<npub>.fips` at the gateway, dials WebRTC-direct at the pool address it answers, and reads the
+    node's answers byte for byte equal to its direct HTTP answers; a TCP connection from that host to the node's HTTP
+    port at the pool address does not answer; with the node's `socat` killed, the host reads the node again once
+    `socat` is back (→ FIPS → "A TUN device `socat` holds carries the packets").
 
 **Browsers.** Chromium and Firefox on default settings; Safari cannot run on the stage's machine and is recorded as
 untested. The mesh holds only where WebRTC-direct connects on defaults in both.

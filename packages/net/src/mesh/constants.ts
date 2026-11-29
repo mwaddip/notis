@@ -153,6 +153,50 @@ export interface PublicFipsPeer {
 }
 
 /**
+ * MESH_INTERFACE → FIPS → "IPv6 rides FSP port FIPS_IPV6_PORT, compressed
+ * as the original compresses it" — the FSP port that carries IPv6 datagrams
+ * on the FIPS mesh, the original FIPS daemon's.
+ */
+export const FIPS_IPV6_PORT: 256 = 256;
+
+/**
+ * MESH_INTERFACE → FIPS → "The node's packets fit the narrowest default path"
+ * — the TUN device's MTU, the IPv6 minimum, below which Linux takes IPv6
+ * off an interface.
+ */
+export const FIPS_IPV6_MTU: 1280 = 1280;
+
+/**
+ * MESH_INTERFACE → FIPS → "The node's packets fit the narrowest default path"
+ * — the largest IPv6 packet the node sends whole on its default UDP link;
+ * a larger one leaves as fragments of at most this size, the ceiling the
+ * original FIPS daemon v0.5.3 carries on its default UDP link.
+ */
+export const FIPS_IPV6_PATH_MTU: 1203 = 1203;
+
+/**
+ * MESH_INTERFACE → FIPS → "The node listens for WebRTC-direct at its mesh
+ * address and announces it nowhere" — the UDP port of the WebRTC-direct
+ * listener at the mesh address; the boxes' WebRTC-direct port, which a
+ * client dials at a `.fips` answer.
+ */
+export const FIPS_IPV6_WEBRTC_PORT: 9733 = 9733;
+
+/**
+ * MESH_INTERFACE → FIPS → "The node answers; it opens nothing" — the most
+ * mesh addresses whose key a node holds; one per remote that reached it,
+ * the least recently heard leaving first.
+ */
+export const FIPS_IPV6_CACHE_MAX: 4096 = 4096;
+
+/**
+ * MESH_INTERFACE → FIPS → "A TUN device `socat` holds carries the packets"
+ * — the name of the persistent TUN device the node makes and `socat`
+ * attaches to.
+ */
+export const FIPS_IPV6_DEVICE = 'notis0';
+
+/**
  * MESH_INTERFACE → FIPS → "The built-in list is the public test nodes" —
  * the seven public test nodes the FIPS project keeps for new nodes and
  * integration testing, in the contract's order. Each accepts a link

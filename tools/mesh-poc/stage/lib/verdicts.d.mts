@@ -34,3 +34,7 @@ export function verdictS10StrangerPeers(m: unknown): Verdict;
 export function verdictS10Split(m: unknown): Verdict;
 export function verdictS10Through(m: unknown): Verdict;
 export function verdictS10Probe(m: unknown): Verdict;
+export function verdictS11Resolve(m: unknown): Verdict;
+export function verdictS11Probe(m: unknown): Verdict;
+export function verdictS11Filter(m: unknown): Verdict;
+export function verdictS11Restart(m: unknown): Verdict;

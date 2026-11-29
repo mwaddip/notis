@@ -37,6 +37,20 @@ export interface UdpFipsLikeTransport extends Transport {
   listenPort4(): number | null;
   listenPort6(): number | null;
 }
+
+/**
+ * NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+ * the mesh" — the surface `createFipsStack` reaches the IPv6 host
+ * through. Declared here as `UdpFipsLikeTransport` is: `fips-stack.ts`
+ * reaches `./browser` and names no type from `fips-ipv6-host.ts`,
+ * whose module imports Node's `dgram` and `child_process`. The real
+ * host is `FipsIpv6Host` in `fips-ipv6-host.ts`; a caller builds one
+ * and hands it in.
+ */
+export interface FipsIpv6HostLike {
+  attachNode(node: Pick<FipsNode, 'on' | 'sendDatagram'>): void;
+  stop(): Promise<void>;
+}
 import {
   FIPS_LINK_HINT_TIMEOUT_MS,
   FIPS_SERVICE_PORT,
@@ -64,6 +78,14 @@ export interface FipsStack {
    * when `createFipsStack` was given a `udp` option, `null` otherwise.
    */
   readonly udp: UdpFipsLikeTransport | null;
+  /**
+   * NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+   * the mesh" — the IPv6 host when `createFipsStack` was given an
+   * `ipv6` option, `null` otherwise. The stack calls
+   * `ipv6.attachNode(node)` in `attach` after `node.start()` and
+   * `await ipv6.stop()` in `stop` before the node stops.
+   */
+  readonly ipv6: FipsIpv6HostLike | null;
   attach(libp2p: Libp2p): Promise<void>;
   stop(): Promise<void>;
 }
@@ -92,6 +114,15 @@ export interface CreateFipsStackOptions {
    * cannot carry.
    */
   readonly udp?: UdpFipsLikeTransport;
+  /**
+   * NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+   * the mesh" — the IPv6 host the stack attaches to its `FipsNode`
+   * after `node.start()` and stops in its own `stop` before the node
+   * stops. The real host is `FipsIpv6Host` in `fips-ipv6-host.ts`,
+   * which the caller constructs and `await start()`s before building
+   * the stack; `src/browser.ts` carries neither.
+   */
+  readonly ipv6?: FipsIpv6HostLike;
 }
 
 /**
@@ -122,6 +153,11 @@ export function createFipsStack(options: CreateFipsStackOptions): FipsStack {
   // link transport when the caller hands one in.
   const udp: UdpFipsLikeTransport | null = options.udp ?? null;
   const transports = udp !== null ? [link, udp] : [link];
+  // NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+  // the mesh" — the IPv6 host runs apart from the transports: it
+  // reads the node's `datagram` event and sends through
+  // `node.sendDatagram`. The caller's host is already started.
+  const ipv6: FipsIpv6HostLike | null = options.ipv6 ?? null;
   const node = new FipsNode({
     identity: options.identity,
     transports,
@@ -174,6 +210,10 @@ export function createFipsStack(options: CreateFipsStackOptions): FipsStack {
       }
     });
     await node.start();
+    // NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+    // the mesh" — `attachNode` after the node is started, so the
+    // host's `on('datagram', ...)` runs against a live FipsNode.
+    if (ipv6 !== null) ipv6.attachNode(node);
     pollTimer = setInterval(() => {
       void endpoint.poll().catch(() => { /* a stopped endpoint rejects */ });
     }, FIPS_TCP_POLL_MS);
@@ -208,6 +248,15 @@ export function createFipsStack(options: CreateFipsStackOptions): FipsStack {
       peerUnsub = null;
     }
     try { await link.stop(); } catch { /* already */ }
+    // NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on
+    // the mesh" — the host stops before the FipsNode: it deletes the
+    // TUN device and tears down `socat`. A libp2p listener bound to
+    // the mesh address stays as a UDP socket that reaches nothing,
+    // and libp2p closes it in its own `stop` run by the caller after
+    // `FipsStack.stop`.
+    if (ipv6 !== null) {
+      try { await ipv6.stop(); } catch { /* already */ }
+    }
     try { await node.stop(); } catch { /* already */ }
     endpointAlive = false;
     try { await endpoint.dispose(); } catch { /* already */ }
@@ -220,6 +269,7 @@ export function createFipsStack(options: CreateFipsStackOptions): FipsStack {
     endpoint,
     transport,
     udp,
+    ipv6,
     attach,
     stop,
   };

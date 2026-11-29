@@ -285,6 +285,8 @@ export function loadConfig(): Readonly<Config> {
       fipsPublic: process.env['FIPS_PUBLIC'],
       fipsPublicPeers: process.env['FIPS_PUBLIC_PEERS'],
       fipsUdpListen: process.env['FIPS_UDP_LISTEN'],
+      fipsIpv6: process.env['FIPS_IPV6'],
+      platform: process.platform,
       network: profile.networkType,
       dbPath,
     }),
@@ -749,6 +751,17 @@ function parseFipsPublic(raw: string | undefined): boolean {
 }
 
 /**
+ * NODE_INTERFACE → Configuration — `FIPS_IPV6` is "on" or "off", unset
+ * reading "off" (MESH_INTERFACE → FIPS → "A node is an IPv6 host on the mesh
+ * when its operator turns it on").
+ */
+function parseFipsIpv6(raw: string | undefined): boolean {
+  if (raw === undefined || raw === 'off') return false;
+  if (raw === 'on') return true;
+  throw new Error(`Invalid FIPS_IPV6 "${raw}" — must be "on" or "off"`);
+}
+
+/**
  * NODE_INTERFACE → Configuration — `FIPS_PUBLIC_PEERS` is comma-separated
  * `<npub>@<host>[:<port>]`, the port `FIPS_UDP_DEFAULT_PORT` where none is
  * named and a bracketed IPv6 host as `MESH_STUN` reads one; each entry's
@@ -915,7 +928,9 @@ function isIpLiteral(s: string): boolean {
  * `FIPS_PUBLIC=on` without `MESH_ROLE` is refused naming both settings
  * (NODE_INTERFACE → Configuration — the `FIPS_PUBLIC` row). The reader
  * answers `null` early when `MESH_ROLE` is unset, so the FIPS checks run
- * where they still see the setting.
+ * where they still see the setting. `FIPS_IPV6=on` is refused the same way
+ * without `MESH_ROLE` and on any platform but Linux (the `FIPS_IPV6` row);
+ * it stands apart from `FIPS_PUBLIC`.
  */
 function parseMeshConfig(opts: {
   role: string | undefined;
@@ -929,12 +944,15 @@ function parseMeshConfig(opts: {
   fipsPublic: string | undefined;
   fipsPublicPeers: string | undefined;
   fipsUdpListen: string | undefined;
+  fipsIpv6: string | undefined;
+  platform: NodeJS.Platform;
   network: 'devnet' | 'testnet' | 'mainnet';
   dbPath: string;
 }): Omit<MeshConfig, 'httpBase'> | null {
   const fipsPublicOn = parseFipsPublic(opts.fipsPublic);
   const fipsPublicPeersParsed = parseFipsPublicPeers(opts.fipsPublicPeers);
   const fipsUdpListenParsed = parseFipsUdpListen(opts.fipsUdpListen);
+  const fipsIpv6On = parseFipsIpv6(opts.fipsIpv6);
   if (!fipsPublicOn) {
     if (fipsPublicPeersParsed.length > 0) {
       throw new Error(
@@ -953,7 +971,17 @@ function parseMeshConfig(opts: {
         'Invalid FIPS_PUBLIC "on" — MESH_ROLE must be set to "public" or "private"',
       );
     }
+    if (fipsIpv6On) {
+      throw new Error(
+        'Invalid FIPS_IPV6 "on" — MESH_ROLE must be set to "public" or "private"',
+      );
+    }
     return null;
+  }
+  if (fipsIpv6On && opts.platform !== 'linux') {
+    throw new Error(
+      'Invalid FIPS_IPV6 "on" — the IPv6 host runs on Linux alone',
+    );
   }
   if (opts.role !== 'public' && opts.role !== 'private') {
     throw new Error(
@@ -1012,6 +1040,7 @@ function parseMeshConfig(opts: {
     ...(stunServers.length > 0 ? { stunServers } : {}),
     ...(wss !== undefined ? { wss } : {}),
     ...(fipsPublic !== undefined ? { fipsPublic } : {}),
+    ...(fipsIpv6On ? { fipsIpv6: true } : {}),
   };
   return mesh;
 }

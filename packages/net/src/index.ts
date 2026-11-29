@@ -35,15 +35,28 @@ export {
 export type { FipsTransportInit } from './mesh/fips-transport.js';
 // NET_INTERFACE → "A mesh node runs a FIPS stack".
 export { createFipsStack, createReaderFips } from './mesh/fips-stack.js';
-export type { FipsStack, CreateFipsStackOptions } from './mesh/fips-stack.js';
+export type { FipsStack, CreateFipsStackOptions, FipsIpv6HostLike } from './mesh/fips-stack.js';
 // MESH_INTERFACE → FIPS → "A node peers with the public FIPS mesh when its operator turns it on".
 export { UdpFipsTransport } from './mesh/fips-udp.js';
 export type { UdpFipsTransportOptions } from './mesh/fips-udp.js';
+// NET_INTERFACE → "A mesh node with `fipsIpv6` is an IPv6 host on the mesh"
+// — the IPv6 host and the mesh-address helpers; the Node-only module
+// holds `dgram` and `child_process`, so `src/browser.ts` carries none
+// of them.
+export { FipsIpv6Host } from './mesh/fips-ipv6-host.js';
+export type { FipsIpv6HostOptions, FipsIpv6NodeLike } from './mesh/fips-ipv6-host.js';
+export { meshAddressOf, meshAddressText } from './mesh/fips-ipv6.js';
 export {
   PUBLIC_FIPS_PEERS,
   FIPS_UDP_DEFAULT_PORT,
   FIPS_PUBLIC_PEERS_MAX,
   FIPS_PUBLIC_INBOUND_MAX,
+  FIPS_IPV6_PORT,
+  FIPS_IPV6_MTU,
+  FIPS_IPV6_PATH_MTU,
+  FIPS_IPV6_WEBRTC_PORT,
+  FIPS_IPV6_CACHE_MAX,
+  FIPS_IPV6_DEVICE,
 } from './mesh/constants.js';
 export type { PublicFipsPeer } from './mesh/constants.js';
 export { HANDSHAKE_PROTOCOL, SYNC_PROTOCOL } from './sync.js';

@@ -23,7 +23,7 @@ patchedDependencies:
     hash: 917fbf79c9ecb1fdf0f84c638a98ba8a0a9a342b06e5e29f552c6203158fcc2d
     path: patches/@libp2p__http-utils@2.0.6.patch
   '@libp2p/webrtc@7.0.2':
-    hash: 2e460317fdbb3f4ab16eff3517d754b68fdca66e86b7734f425ef539c5d81e24
+    hash: 46e98becff96831078568c5137a8969f8b68c61678771df931f46ae2958353e1
     path: patches/@libp2p__webrtc@7.0.2.patch
   libp2p@3.5.1:
     hash: 5974d3c921210c10d201afd55d6a4c8b138cc5dfe64e5d69842813f211e0eb60
@@ -160,7 +160,7 @@ importers:
         version: 7.4.5
       '@libp2p/webrtc':
         specifier: 7.0.2
-        version: 7.0.2(patch_hash=2e460317fdbb3f4ab16eff3517d754b68fdca66e86b7734f425ef539c5d81e24)
+        version: 7.0.2(patch_hash=46e98becff96831078568c5137a8969f8b68c61678771df931f46ae2958353e1)
       '@libp2p/websockets':
         specifier: 10.1.25
         version: 10.1.25
@@ -583,7 +583,7 @@ importers:
         version: 7.4.5
       '@libp2p/webrtc':
         specifier: 7.0.2
-        version: 7.0.2(patch_hash=2e460317fdbb3f4ab16eff3517d754b68fdca66e86b7734f425ef539c5d81e24)
+        version: 7.0.2(patch_hash=46e98becff96831078568c5137a8969f8b68c61678771df931f46ae2958353e1)
       '@libp2p/yamux':
         specifier: 8.0.7
         version: 8.0.7
@@ -596,6 +596,9 @@ importers:
       libp2p:
         specifier: 3.5.1
         version: 3.5.1(patch_hash=5974d3c921210c10d201afd55d6a4c8b138cc5dfe64e5d69842813f211e0eb60)
+      node-datachannel:
+        specifier: 0.33.6
+        version: 0.33.6(patch_hash=651c46f41bff09e897e192b8cec1092c43073552e2621dc0f8942bd03e7eaffc)
     devDependencies:
       '@peculiar/x509':
         specifier: ^2.2.0
@@ -4580,7 +4583,7 @@ snapshots:
       uint8arraylist: 3.0.2
       uint8arrays: 6.1.1
 
-  '@libp2p/webrtc@7.0.2(patch_hash=2e460317fdbb3f4ab16eff3517d754b68fdca66e86b7734f425ef539c5d81e24)':
+  '@libp2p/webrtc@7.0.2(patch_hash=46e98becff96831078568c5137a8969f8b68c61678771df931f46ae2958353e1)':
     dependencies:
       '@chainsafe/is-ip': 2.1.0
       '@libp2p/crypto': 5.2.0

@@ -42,6 +42,7 @@ const TEST_KEYS = [
   'MESH_ACME_CHALLENGE_PORT',
   // NODE_INTERFACE → Configuration — the `FIPS_*` rows.
   'FIPS_PUBLIC',
+  'FIPS_IPV6',
   'FIPS_PUBLIC_PEERS',
   'FIPS_UDP_LISTEN',
   // Dead: consensus values are selected by NETWORK_TYPE, never set
@@ -1643,6 +1644,87 @@ describe('config', () => {
       process.env['FIPS_PUBLIC'] = 'on';
       process.env['FIPS_UDP_LISTEN'] = 'example.com:2121';
       await expect(import('../src/config.js')).rejects.toThrow(/FIPS_UDP_LISTEN/);
+    });
+  });
+
+  // NODE_INTERFACE → Configuration — the `FIPS_IPV6` row: `on` makes the mesh
+  // node an IPv6 host at its mesh address (MESH_INTERFACE → FIPS → "A node is
+  // an IPv6 host on the mesh when its operator turns it on").
+  describe('21. FIPS_IPV6 setting', () => {
+    const meshOf = (cfg: unknown): Record<string, unknown> =>
+      (cfg as Record<string, unknown>)['mesh'] as Record<string, unknown>;
+
+    // Positive control: unset reads `off`, the mesh config carries no `fipsIpv6`.
+    it('FIPS_IPV6 unset leaves fipsIpv6 out of the mesh config', async () => {
+      process.env['MESH_ROLE'] = 'private';
+      const { loadConfig } = await import('../src/config.js');
+      const mesh = meshOf(loadConfig());
+      // Control: the mesh object is present with the role it was given.
+      expect(mesh['role']).toBe('private');
+      expect('fipsIpv6' in mesh).toBe(false);
+    });
+
+    // `on` with either mesh role sets `fipsIpv6`.
+    for (const role of ['public', 'private'] as const) {
+      it(`FIPS_IPV6=on with MESH_ROLE=${role} sets fipsIpv6`, async () => {
+        process.env['MESH_ROLE'] = role;
+        if (role === 'public') process.env['MESH_LISTEN'] = '/ip4/0.0.0.0/udp/0/webrtc-direct';
+        process.env['FIPS_IPV6'] = 'on';
+        const { loadConfig } = await import('../src/config.js');
+        const mesh = meshOf(loadConfig());
+        expect(mesh['role']).toBe(role);
+        expect(mesh['fipsIpv6']).toBe(true);
+      });
+    }
+
+    // Anything but `on` or `off` is refused.
+    it('FIPS_IPV6=yes is refused with its message', async () => {
+      process.env['MESH_ROLE'] = 'private';
+      process.env['FIPS_IPV6'] = 'yes';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "yes" — must be "on" or "off"',
+      );
+    });
+
+    // `on` without MESH_ROLE is refused naming both settings.
+    it('FIPS_IPV6=on without MESH_ROLE is refused with its message', async () => {
+      process.env['FIPS_IPV6'] = 'on';
+      await expect(import('../src/config.js')).rejects.toThrow(
+        'Invalid FIPS_IPV6 "on" — MESH_ROLE must be set to "public" or "private"',
+      );
+    });
+
+    // `on` on any platform but Linux is refused.
+    it('FIPS_IPV6=on on win32 is refused with its message', async () => {
+      process.env['MESH_ROLE'] = 'private';
+      process.env['FIPS_IPV6'] = 'on';
+      const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      try {
+        await expect(import('../src/config.js')).rejects.toThrow(
+          'Invalid FIPS_IPV6 "on" — the IPv6 host runs on Linux alone',
+        );
+      } finally {
+        Object.defineProperty(process, 'platform', real);
+      }
+    });
+
+    // The setting stands apart from FIPS_PUBLIC.
+    it('FIPS_IPV6=on is accepted with FIPS_PUBLIC off and sets both with FIPS_PUBLIC on', async () => {
+      process.env['MESH_ROLE'] = 'private';
+      process.env['FIPS_IPV6'] = 'on';
+      {
+        const { loadConfig } = await import('../src/config.js');
+        const mesh = meshOf(loadConfig());
+        expect(mesh['fipsIpv6']).toBe(true);
+        expect(mesh['fipsPublic']).toBeUndefined();
+      }
+      vi.resetModules();
+      process.env['FIPS_PUBLIC'] = 'on';
+      const { loadConfig } = await import('../src/config.js');
+      const mesh = meshOf(loadConfig());
+      expect(mesh['fipsIpv6']).toBe(true);
+      expect(mesh['fipsPublic']).not.toBeUndefined();
     });
   });
 });

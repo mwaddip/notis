@@ -116,6 +116,9 @@ LISTEN_ADDRS=/ip4/0.0.0.0/tcp/9733
 # <ip>:<port> or [<ip6>]:<port> the node accepts public FIPS links on; unset,
 # it links with no address it did not dial (NODE_INTERFACE → Configuration).
 #FIPS_UDP_LISTEN=0.0.0.0:2121
+# Makes the mesh node an IPv6 host at its mesh address — "on" or "off",
+# refused without MESH_ROLE and off Linux (NODE_INTERFACE → Configuration).
+#FIPS_IPV6=off
 # The web client's index.html; set, GET /shell/:id answers that shell with a
 # post's preview tags.
 #WEB_SHELL_PATH=/var/www/notis.fun/web/index.html
@@ -171,7 +174,7 @@ Version: $VERSION
 Section: net
 Priority: optional
 Architecture: ${ARCH}
-Depends: nodejs (>= 24)
+Depends: nodejs (>= 24), socat
 Maintainer: DAGsocial
 Description: DAGsocial node — decentralized notice board
  DAGsocial is a decentralized notice board with an author-owned content DAG
