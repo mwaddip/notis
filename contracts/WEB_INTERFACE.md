@@ -344,7 +344,8 @@ raises it, else creates one. No `default_popup`, since one suppresses `onClicked
 messages end in one act") and the prompt's each make the tab active, and focus its window where `windows` exists;
 the background listens for a closed window only there.
 
-**Permissions and policy, the whole list.** `storage` and `tabs`; an extension-page CSP of `script-src
+**Permissions and policy, the whole list.** `storage` and `tabs`, and in Firefox's manifest alone `dns`, for a node's
+`.fips` name (→ "The Firefox extension looks a node up by its .fips name"); an extension-page CSP of `script-src
 'self'` — Chrome's default, and declared in Firefox's manifest, whose default adds `upgrade-insecure-requests` and
 would turn the access point's plain-`http:` identity URL into an `https:` one nothing answers (→ "The extension looks
 for an access point's node"); Firefox still upgrades an `http:` image under the declared policy — which is why the shell's theme script is a file the shell references and not
@@ -366,7 +367,9 @@ of the posts a list names and the reader lacks go to the nodes in turn, with no 
 reader's handshake carries a height and a key made for the page, never the reader's (`NET_INTERFACE → Readers`), and
 the page forwards the ordering-block gossip and asks the nodes it holds for others (`MESH_INTERFACE → Block gossip`,
 `→ Discovery`); the access point's identity URL is read with nothing of the reader's beside it, and only after a
-check no node answered (→ "The extension looks for an access point's node"); and beyond that nothing leaves the browser: no telemetry, no error report, and the secret key never. The debug log stays at the page's origin, and a debug file
+check no node answered (→ "The extension looks for an access point's node"); a node's `<npub>.fips` name is asked of
+the system's resolver, and only for a node nothing else reached in a check (→ "The Firefox extension looks a node up by
+its .fips name"); and beyond that nothing leaves the browser: no telemetry, no error report, and the secret key never. The debug log stays at the page's origin, and a debug file
 leaves the browser only by the reader's own save or copy (→ "The debug log"), so what Firefox is told of is unchanged.
 An `update_url` in Firefox's manifest alone (→ "The Firefox build ships signed as well").
 
@@ -377,8 +380,9 @@ the build's `notis-public` is not empty, absent otherwise — the mark at 16, 32
 service-worker background, a minimum of Chrome 140, the first whose `storage.local` takes `setAccessLevel` (→ "The
 contexts, and what each may hold"), and a pinned `key` — the RSA public key tracked in the
 manifest emitter's Chrome overlay, public by nature — so the extension id is stable and derived from the key.
-Firefox: an event-page background, `content_security_policy.extension_pages` `script-src 'self'` (→ "Permissions and
-policy, the whole list"), and `browser_specific_settings` — under `gecko` the id `extension@notis.fun`,
+Firefox: `dns` beside the common permissions, an event-page background,
+`content_security_policy.extension_pages` `script-src 'self'` (→ "Permissions and policy, the whole list"), and
+`browser_specific_settings` — under `gecko` the id `extension@notis.fun`,
 a minimum of Firefox 140, the `update_url` (→ "The Firefox build ships signed as well") and
 `data_collection_permissions` with `personalCommunications` and `financialAndPaymentInfo` required; under
 `gecko_android` a minimum of 142. **140 is the first Firefox with the built-in consent for declared data**, and an
@@ -460,6 +464,19 @@ and is reached at its base alone (→ The faucet step).
 network finds the box's node at the end of the first check no node answered, and reads, writes and follows the gossip
 through it as through any node; the verified tip names one witness while it is the one node reached. The hosted web
 client reads no such URL: an HTTPS page cannot read a plain-`http:` one.
+
+> ⚠ **AHEAD OF CODE (2026-11-29).** The extension hands its mesh client no lookup and asks for no `dns`: the lead
+> below leads `src/extension/`'s wiring of `chrome.dns`, and so do the sentences naming `dns` or a `.fips` lookup under
+> "Permissions and policy, the whole list", "The manifest", "The debug log", "The debug file" and the settings window's
+> "The debug row".
+
+**The Firefox extension looks a node up by its .fips name.** Where the browser offers `chrome.dns.resolve` — Firefox,
+on the desktop and on Android, under the `dns` permission its manifest asks for (→ "The manifest") — the page hands its
+mesh client a lookup that asks it with `disable_trr`, so the system's resolver answers and the browser's own
+DNS-over-HTTPS resolver never does: a reader on a network whose only way out is a FIPS gateway, or under fips2go, reaches
+a node by its `<npub>.fips` name when nothing else reached it (`MESH_INTERFACE → FIPS → "A reader looks a node up by its
+.fips name when nothing else reached it"`). Chromium offers `dns.resolve` in its Dev channel alone, so its build takes no
+`.fips` path, and neither does the hosted web client, which has no `dns` API.
 
 **A page's first node reads the feed again.** A page whose feed found no node before its first check reached one reads
 the feed once more when it does — the access point's node found or dialled from memory, or a seed answering late — and
@@ -872,7 +889,8 @@ snapshot's counts and the debug file hold them.
 the mesh client's reports (`MESH_INTERFACE → The client's node list → "The client reports what it does"`) — a dial's
 end, a connection opened or closed, a handshake's verdict, a check's end, a gossiped block weighed, a request settled
 with its route and, over the mesh, the transport and path of its connection, a serving stream and its counts, a read
-of the access point's identity URL and its outcome, a FIPS link opened, up, failed or closed and the node it rides; a
+of the access point's identity URL and its outcome, a FIPS link opened, up, failed or closed and the node it rides, a
+`.fips` lookup and its outcome; a
 write's walk from the press to its ending, each node it tried a request of its own (→ "The mesh is the extension's
 first path"); each `sign` answer the page reads, with the policy in force (→ "`sign`, in the background, in order");
 each waiting write stored, and each outcome of the send pass, a walk no node answered among them (→ The wallet →
@@ -909,7 +927,9 @@ does, and the row shows that snapshot after it, so the file holds every event re
 the moment both were taken. **The identifying values** are the reader's public key, the reader's name, the
 transaction, box and post ids of the reader's own writes, the hand-added node's key and address, a node found at an
 access point — its key and its addresses, from the snapshot and from each read's report in the log, and the npub of its
-FIPS address wherever it stands, since an access point says where its reader stands — and the address a node observes the reader at, where the client learns one: a transaction or a box leads to the key on the chain, so each is
+FIPS address wherever it stands, since an access point says where its reader stands — the addresses a `.fips` lookup
+answered or refused, from each lookup's report in the log, since a gateway's pool or a mesh address says where its
+reader stands as an access point does — and the address a node observes the reader at, where the client learns one: a transaction or a box leads to the key on the chain, so each is
 the key's as much as the key is. **Unless the reader ticks the box beside `save as file`, each is replaced by a
 placeholder** naming its class and a number — `key-1`, `tx-3` — one value one placeholder throughout the file, so the
 file still shows which entries are one thing. **The replacement is by value**: the identifying values are collected from the
@@ -2205,7 +2225,7 @@ serve — the extension, which holds a post cache — so the web build has no su
 **The debug row**, *debug: show*, opens the snapshot beneath it (→ The extension → "The debug log") at the reader's
 press, the word reading `hide` while it stands; the window opens with it closed. Open, it reads the lines a person
 glances at — the build and its commit; each node, how it is reached (its transport and path — over FIPS `fips · through`
-the node its link rides — or its API base, or that it is not reached), its standing and its read time in whole milliseconds, a node found at an access point reading `found on
+the node its link rides, by its `.fips` name `webrtc-direct · .fips` — or its API base, or that it is not reached), its standing and its read time in whole milliseconds, a node found at an access point reading `found on
 this network`; the last read of the access point's identity URL — `not looked up`, `nothing answered`, `refused` or
 `found`; the chain's tip, the verdict and the agreement counts; the log's events and bytes against
 its bound — then the box *include my key, name and transaction ids* with `save as file`, `clear log`, and `refresh`,

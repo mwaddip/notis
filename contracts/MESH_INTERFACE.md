@@ -12,7 +12,8 @@ mesh is the extension's first path"`) — and `@dagsocial/mesh-poc` holds the pa
 Node.js (→ Place in the workspace); what the stage has to show is → Acceptance.
 
 It carries Notis's own traffic, and the FIPS traffic it forwards for the public FIPS mesh (→ FIPS); never IP: no exit
-to the internet, no IP tunnel.
+to the internet, no IP tunnel. The one name a client looks up is a node's `.fips` name, and only for a node nothing
+else reached (→ FIPS → "A reader looks a node up by its .fips name when nothing else reached it").
 
 ## Place in the workspace
 
@@ -122,7 +123,8 @@ every private address but those its own configuration names for a key — a firs
 (→ Discovery → "A node added by hand"), or one the access point's identity URL answered (→ Discovery → "A node the
 access point answers") — each for that key alone. A remote node cannot know what is on the reader's
 network, so a private address it offers — through the DHT, a peer list or a known node's addresses — is never dialled, and a page cannot
-be made to probe its own network.
+be made to probe its own network. One answer more passes, for one key in one check: what the reader's own resolver
+answered for that node's `.fips` name (→ FIPS → "A .fips answer is a hint for one check").
 
 **Plain `ws://` is no browser path**: a browser client's home is a secure context. **WebTransport is not used**:
 js-libp2p's WebTransport does not listen on Node.js, and a Notis node is Node.js.
@@ -529,6 +531,38 @@ opens no link.
 link the reader closes is opened again only by a check that needs one; one that drops while its connection holds is
 opened again as an opener's link is (→ "A key holds one link, and the libp2p peer that named it holds the key").
 
+> ⚠ **AHEAD OF CODE (2026-11-29).** The mesh client looks up no name: the two leads below lead `@dagsocial/web`'s mesh
+> client (`startMeshClient`'s lookup seam, the `.fips` pass in a check, the gater's admission of an answer, the
+> `fips-name` path), and so do the sentences naming the `.fips` name under Scope, Transports and The client's node list →
+> "The client reports what it does".
+
+**A reader looks a node up by its .fips name when nothing else reached it.** A client handed a lookup runs a `.fips`
+pass in a check, after the FIPS pass — the Firefox extension hands it `chrome.dns.resolve`, asked with `disable_trr`, so
+the answer is the system resolver's: behind a FIPS gateway the gateway's, under fips2go fips2go's (`WEB_INTERFACE → The
+extension → "The Firefox extension looks a node up by its .fips name"`). A node the check dialled, still unreached after
+the FIPS pass — no open connection, not blacklisted — that has a FIPS address and a WebRTC-direct certificate hash of its
+own, from an address with `webrtc-direct`, no `p2p-circuit` and its own `/p2p/` id, is looked up once in that check as
+`<npub>.fips`, the npub its FIPS address names. A node whose only certificate hash is a relay's — a private node known
+by its relay addresses — is never looked up: it is reached over the reader's link through a node that answered. The
+check's lookups run side by side, each under `REQUEST_TIMEOUT_MS`; one that does not answer within it has failed.
+**`<npub>.fips` is the one name a client looks up**, and it asks the system's resolver alone. Where the pass connected
+a node, the FIPS pass runs once more in the same check, so a node reached only through that node — a private node —
+is reached in that check, over a link that rides the new connection. A reader that reaches a node any other way never
+looks it up; on the internet, every reader with a working path makes no lookup.
+
+**A .fips answer is a hint for one check.** Only an answer inside `fd00::/8` counts — a gateway's pool address, or the
+node's own mesh address under fips2go; any other is refused, and an answer with none inside it is refused whole. A
+node's answers are dialled as one dial, each as `/ip6/<answer>/udp/FIPS_IPV6_WEBRTC_PORT/webrtc-direct/certhash/<the
+node's certificate hash>/p2p/<its peer id>` (→ "The node listens for WebRTC-direct at its mesh address and announces it
+nowhere"), under the deadline a dial of that many addresses gets, the nodes one at a time. The libp2p handshake to the
+`/p2p/` id decides who answered (→ Transports → "Every link is authenticated by the key it was dialled for"): a resolver
+that lies can make the dial fail, and can never stand in for a node. The answer passes the client's gater for that key
+in that check alone (→ Transports → "A client dials a private address only when its own configuration names it"); it is
+written to neither the node list nor the memory, and the next check that needs it looks it up again — a gateway's pool
+address is the gateway's to reassign. A failed dial is recorded against the node alone, as a transport failure. **A node
+reached by its `.fips` name is that node**: its proof, tip and answers are its own, as over any transport; its entry's
+transport reads `webrtc-direct` and its path `fips-name`, for the connection the pass opened.
+
 **A send to a key with no route waits for one.** A FIPS node holds a datagram to a key it has no route to — what a
 TCP/FIPS stream sends — for FIPS's route lookup, sent to the nodes its spanning tree places, tried again until one does,
 within fips-ts's 5 s lookup deadline, whether it has never reached the key or holds a session to it that outlived the
@@ -672,7 +706,10 @@ its time, which a body no caller reads never reports; a serving stream — the n
 asked and answered (→ Block gossip → "A client that serves answers the nodes it reads"); a read of the access point's
 identity URL — the check it followed, its time, and its outcome: answered, with the key and the addresses it added and
 whether it added them, failed with the failure's message, or refused with the field it failed (→ Discovery → "A node
-the access point answers"). **It answers its diagnostics
+the access point answers"); a `.fips` lookup — the check it ran in, the node, the name, its time, and its outcome:
+answered with the addresses it dials, refused with the addresses it refused, or failed with the failure's message (→
+FIPS → "A reader looks a node up by its .fips name when nothing else reached it"); a connection the `.fips` pass opened
+reads `fips-name` for its path wherever a path is reported. **It answers its diagnostics
 when asked**: each open connection — the peer, the remote address, the direction, the transport, the path, its age,
 its handshake's verdict — the ordering-block topic's mesh and direct peers, and the ICE servers it dials with. A client
 handed no sink reports nothing, and what it reports moves nothing it decides.
@@ -820,8 +857,11 @@ behind NAT cannot hold one.
 A stage on one machine runs the mesh end to end, its page on the client `@dagsocial/web` holds: public nodes, a node behind an endpoint-independent NAT and
 one behind a symmetric NAT, a browser behind NAT, a node on the browser's own network, an ACME test server, and hostile
 nodes — each host one devnet `@dagsocial/node` run with a mesh role, a hostile host's lie outside the node it runs.
-The mesh holds when every step of the eleven scenarios passes on what it measured; a step that did not run reads
+The mesh holds when every step of the twelve scenarios passes on what it measured; a step that did not run reads
 `skipped`, never a pass.
+
+> ⚠ **AHEAD OF CODE (2026-11-29).** The stage runs eleven scenarios: scenario 12 below, and the count above, lead the
+> stage's `s12`.
 
 1. **No name, no hosted page.** The client reads a node's API by key from its first-contact nodes alone, over WebRTC-direct, with the
    browser's own resolver set to resolve no name at all; the mesh's answers equal the node's direct HTTP answers byte
@@ -873,6 +913,12 @@ The mesh holds when every step of the eleven scenarios passes on what it measure
     node's answers byte for byte equal to its direct HTTP answers; a TCP connection from that host to the node's HTTP
     port at the pool address does not answer; with the node's `socat` killed, the host reads the node again once
     `socat` is back, and again once the node has restarted, within the gateway's second session rekey (→ FIPS → "A TUN device `socat` holds carries the packets", "A gateway reaches a restarted node again at its session rekeys").
+12. **By its name.** A client behind the gateway of scenario 11, with no other path to any node and a lookup that asks
+    the gateway, starts from a public node's addresses and FIPS address and a private node's relay address and FIPS
+    address: it looks the public node up once by its `.fips` name, reaches it at the pool address with the path
+    `fips-name`, reads its answers byte for byte equal to its direct HTTP answers, and reaches the private node over
+    FIPS through it in the same check, never looking the private node up; the same client with a direct path makes no
+    lookup (→ FIPS → "A reader looks a node up by its .fips name when nothing else reached it").
 
 **Browsers.** Chromium and Firefox on default settings; Safari cannot run on the stage's machine and is recorded as
 untested. The mesh holds only where WebRTC-direct connects on defaults in both.
