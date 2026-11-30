@@ -28,6 +28,7 @@ export type DebugEventKind =
   | 'serving-call'
   | 'local-lookup'
   | 'fips-link'
+  | 'fips-name'
   | 'write'
   | 'sign'
   | 'wait';

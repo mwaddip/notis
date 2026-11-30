@@ -127,6 +127,43 @@ describe('fips: classification, rank and gate', () => {
     expect(entry!.addrs).toEqual([webrtc]);
   });
 
+  // MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" — the
+  // gater admits an answered address for its own key only.
+  it('a .fips answer passes for its own key', () => {
+    const answer = `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/uEiAh/p2p/${peerIdString}`;
+    const ma = multiaddr(answer);
+    expect(
+      clientDenyDialMultiaddr(ma, () => [], () => false, (id) => id === notisId ? [answer] : []),
+    ).toBe(false);
+  });
+
+  it('a .fips answer passes for its own key and for no other key', () => {
+    const answer = `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/uEiAh/p2p/${relayPeerIdString}`;
+    const ma = multiaddr(answer);
+    // The same address string is admitted for `notisId` alone; a dial whose
+    // trailing `/p2p/<id>` names `relayNotisId` reads nameAddrsOf(relay) =
+    // [] and the gater refuses.
+    expect(
+      clientDenyDialMultiaddr(ma, () => [], () => false, (id) => id === notisId ? [
+        `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/uEiAh/p2p/${peerIdString}`,
+      ] : []),
+    ).toBe(true);
+  });
+
+  it('an fd00::/8 address no source names is denied', () => {
+    const answer = `/ip6/fd01::5/udp/9734/webrtc-direct/certhash/uEiAh/p2p/${peerIdString}`;
+    const ma = multiaddr(answer);
+    expect(
+      clientDenyDialMultiaddr(ma, () => [], () => false, () => []),
+    ).toBe(true);
+  });
+
+  it('a FIPS address still needs an up link, whatever nameAddrsOf answers', () => {
+    const ma = multiaddr(fipsAddr);
+    expect(clientDenyDialMultiaddr(ma, () => [], () => false, () => [fipsAddr])).toBe(true);
+    expect(clientDenyDialMultiaddr(ma, () => [], () => true, () => [])).toBe(false);
+  });
+
   it('a FIPS address of the wrong shape is dropped at intake', () => {
     // MESH_INTERFACE → The client's node list → "A FIPS address is ranked
     // last" — an address whose `fips` component parses but is not the

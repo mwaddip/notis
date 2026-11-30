@@ -72,6 +72,7 @@ function fakeClient(hooks: FakeClientHooks = {}): MeshClient {
     removeByHand: hooks.removeByHand ?? ((): void => {}),
     answer: (): void => {},
     configuredAddrs: () => [],
+    nameAddrs: () => [],
     iceConfiguration: () => ({ iceServers: [] }),
     diagnostics: () => ({ connections: [], gossip: { meshPeers: 0, directPeers: 0 }, iceServers: [] }),
     toRemember: () => ({ proof: null, nodes: [], dropped: [], answered: [], replace: false }),
@@ -281,6 +282,62 @@ describe('startExtensionMesh — the lifecycle', () => {
       startMeshClient, postTexts: emptyPostTexts, debugLog: noopDebugLog(),
     });
     expect(startOpts!.localLookup).toEqual({ url: LOCAL_IDENTITY_URL });
+  });
+
+  it('the seams hand the client a lookup where the browser offers dns.resolve', async () => {
+    // WEB_INTERFACE → The extension → "The Firefox extension looks a node
+    // up by its .fips name" — Firefox offers `chrome.dns.resolve`; the
+    // seam wraps it as `fipsNames.resolve(name)`, calling with
+    // `['disable_trr']`.
+    const calls: Array<{ name: string; flags: readonly string[] }> = [];
+    const chromeGlobal = globalThis as unknown as { chrome?: unknown };
+    const priorChrome = chromeGlobal.chrome;
+    chromeGlobal.chrome = {
+      dns: {
+        resolve: async (name: string, flags: readonly string[]): Promise<{ addresses: string[] }> => {
+          calls.push({ name, flags: [...flags] });
+          return { addresses: ['fd01::5'] };
+        },
+      },
+    };
+    try {
+      let startOpts: StartMeshClientOptions | null = null;
+      const client = fakeClient();
+      const startMeshClient = vi.fn(async (opts: StartMeshClientOptions): Promise<MeshClient> => { startOpts = opts; return client; });
+      await startExtensionMesh({
+        firstContact: [], network: 'devnet', agentName: 'notis-extension', httpFetch: fetch.bind(globalThis),
+        check, storage: fakeStorage(), locks: fakeLocks(), window: { addEventListener: () => {} },
+        startMeshClient, postTexts: emptyPostTexts, debugLog: noopDebugLog(),
+      });
+      expect(startOpts!.fipsNames).toBeDefined();
+      const addrs = await startOpts!.fipsNames!.resolve('npub1xx.fips');
+      expect(addrs).toEqual(['fd01::5']);
+      expect(calls).toEqual([{ name: 'npub1xx.fips', flags: ['disable_trr'] }]);
+    } finally {
+      chromeGlobal.chrome = priorChrome;
+    }
+  });
+
+  it('the seams hand the client no lookup where the browser does not offer dns.resolve', async () => {
+    // WEB_INTERFACE → The extension → "The Firefox extension looks a node
+    // up by its .fips name" — "Chromium offers `dns.resolve` in its Dev
+    // channel alone, so its build takes no `.fips` path".
+    const chromeGlobal = globalThis as unknown as { chrome?: unknown };
+    const priorChrome = chromeGlobal.chrome;
+    chromeGlobal.chrome = { /* no dns surface */ };
+    try {
+      let startOpts: StartMeshClientOptions | null = null;
+      const client = fakeClient();
+      const startMeshClient = vi.fn(async (opts: StartMeshClientOptions): Promise<MeshClient> => { startOpts = opts; return client; });
+      await startExtensionMesh({
+        firstContact: [], network: 'devnet', agentName: 'notis-extension', httpFetch: fetch.bind(globalThis),
+        check, storage: fakeStorage(), locks: fakeLocks(), window: { addEventListener: () => {} },
+        startMeshClient, postTexts: emptyPostTexts, debugLog: noopDebugLog(),
+      });
+      expect(startOpts!.fipsNames).toBeUndefined();
+    } finally {
+      chromeGlobal.chrome = priorChrome;
+    }
   });
 
   it('the extension starts its client with FIPS', async () => {

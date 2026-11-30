@@ -386,6 +386,84 @@ describe("the debug file — a local node's key and addresses", () => {
     expect(unticked.text).toContain(SEED_NPUB);
   });
 
+  it('a fips-name answer\'s addresses are replaced in the file unless the reader asks', () => {
+    // WEB_INTERFACE → The extension → "The debug file" — "the addresses a
+    // `.fips` lookup answered or refused … since a gateway's pool or a
+    // mesh address says where its reader stands as an access point does".
+    const ANSWER_A = 'fd01::5';
+    const ANSWER_B = 'fd01::6';
+    const REFUSED = '10.0.0.1';
+    const SEED_NPUB_IN_FILE = 'npub1xxseed000000000000000000000000000000000000000000000';
+    const snapshot: DebugSnapshot = {
+      ...snapshotWithValues(),
+      settings: {
+        serve: false,
+        links: 'here',
+        signPolicy: 'silent',
+        handNode: { address: '', off: false, key: null },
+      },
+      reader: {
+        identityLoaded: false, unlocked: false, pubKeyHex: null, name: null,
+        pending: [], waiting: [],
+        lastTipRun: null, lastFiguresRun: null, lastNamesRun: null,
+      },
+      // A seed node with a FIPS address holds a non-replaced npub — its
+      // seed status says it is not identifying.
+      mesh: {
+        state: {
+          nodeId: null, transport: null, path: null, lastLeft: null, tip: null,
+          agreement: null, checks: 0,
+          traffic: { tipBytes: 0, proofBytes: 0, headerBytes: 0, gossipBytes: 0, proofReads: 0, forwarded: 0 },
+          nodes: [{
+            notisId: 'f'.repeat(64),
+            addrs: [`/fips/${SEED_NPUB_IN_FILE}/p2p/12D3KooWGpbmMichyTNz56FYsZd8W5rok6JaggtBaXKNqXsdQ8sa`],
+            api: null, status: 'new', readMs: null,
+            firstContact: true, known: true, byHand: false, yours: false, local: false,
+            failures: 0, retryAtMs: 0, behindBy: null,
+            droppedAddrs: [], evidence: null, lastFailure: null, lastFailures: {},
+            transport: null, path: null, via: null, seenMs: null,
+          }],
+          seated: false, proofs: null, anchor: null, chain: null,
+          notContinued: false, disagreement: null,
+          localLookup: { reads: 0, last: null }, firstCheckEnded: false,
+        },
+        diagnostics: { connections: [], gossip: { meshPeers: 0, directPeers: 0 }, iceServers: [] },
+      },
+    };
+    const events: DebugEvent[] = [
+      {
+        t: 0, page: 'aa', kind: 'fips-name', check: 1, nodeId: 'a'.repeat(64),
+        name: 'npub1yy.fips', ms: 20,
+        outcome: { result: 'answered', addrs: [ANSWER_A, ANSWER_B] },
+      } as unknown as DebugEvent,
+      {
+        t: 1, page: 'aa', kind: 'fips-name', check: 2, nodeId: 'b'.repeat(64),
+        name: 'npub1zz.fips', ms: 15,
+        outcome: { result: 'refused', addrs: [REFUSED] },
+      } as unknown as DebugEvent,
+    ];
+    const unticked = buildDebugFile({
+      snapshot, events, identifying: false, savedAt: FIXED_NOW, nowMs: FIXED_NOW,
+    });
+    // The answered and refused addresses are replaced by `addr-N`.
+    expect(unticked.text).not.toContain(ANSWER_A);
+    expect(unticked.text).not.toContain(ANSWER_B);
+    expect(unticked.text).not.toContain(REFUSED);
+    // A seed's npub in the same file stays.
+    expect(unticked.text).toContain(SEED_NPUB_IN_FILE);
+    const parsed = JSON.parse(unticked.text);
+    // Each answered and refused address became an `addr-N` placeholder.
+    expect(parsed.events[0].outcome.addrs.every((s: string) => /^addr-\d+$/.test(s))).toBe(true);
+    expect(parsed.events[1].outcome.addrs.every((s: string) => /^addr-\d+$/.test(s))).toBe(true);
+
+    const ticked = buildDebugFile({
+      snapshot, events, identifying: true, savedAt: FIXED_NOW, nowMs: FIXED_NOW,
+    });
+    expect(ticked.text).toContain(ANSWER_A);
+    expect(ticked.text).toContain(ANSWER_B);
+    expect(ticked.text).toContain(REFUSED);
+  });
+
   it('an answered local-lookup event from an earlier page whose node the snapshot lacks is replaced too', () => {
     const EARLIER_KEY = '8'.repeat(64);
     const EARLIER_ADDR = '/ip4/198.51.100.3/udp/9733/webrtc-direct/certhash/uEiAHocoutEO27UicmZa5J6i7mvNBHjnfOtnAeSTMAR0Ezg/p2p/12D3KooWGpbmMichyTNz56FYsZd8W5rok6JaggtBaXKNqXsdQ8sa';

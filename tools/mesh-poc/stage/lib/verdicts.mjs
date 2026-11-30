@@ -1119,3 +1119,246 @@ function parseGroupLocal(text) {
   if (!/^[0-9a-fA-F]+$/.test(text)) throw new Error(`group "${text}"`);
   return parseInt(text, 16);
 }
+
+// MESH_INTERFACE → Acceptance → "By its name" — "it looks the public
+// node up once by its `.fips` name". The rule is per check — one
+// lookup in each check that runs the `.fips` pass (→ "A reader looks
+// a node up by its .fips name when nothing else reached it": a node
+// is looked up once in that check). On the stage the gateway's
+// daemon can lose the first packet while it sets up its session, so
+// a later check looks the node up again; the verdict passes when no
+// two events for the access node's name share a check number, at
+// least one is `answered` with an address inside the pool, and the
+// private node's name appears in no event and no recorded lookup.
+// `lookups` carries the client-recorded count and the names a reader
+// of the measurement can see at a glance. Measurement:
+//   `{ name: string, privName: string|null,
+//      lookups: { count: number, names: string[] },
+//      fipsNameEvents: Array<{ nodeId: string, name: string, check: number,
+//                              outcome: { result, addrs? }|{ result, message? } }>,
+//      pool: string }`.
+export function verdictS12Lookup(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.name !== 'string' || !m.name.endsWith('.fips')) return 'FAIL';
+  if (typeof m.pool !== 'string') return 'FAIL';
+  if (m.lookups === null || typeof m.lookups !== 'object') return 'FAIL';
+  if (!Array.isArray(m.lookups.names)) return 'FAIL';
+  if (typeof m.lookups.count !== 'number') return 'FAIL';
+  if (!Array.isArray(m.fipsNameEvents)) return 'FAIL';
+  const nameEvents = m.fipsNameEvents.filter((e) =>
+    e !== null && typeof e === 'object' && e.name === m.name
+  );
+  // Every event for the access node's name carries a check number,
+  // and no two share one.
+  const seenChecks = new Set();
+  for (const e of nameEvents) {
+    if (typeof e.check !== 'number') return 'FAIL';
+    if (seenChecks.has(e.check)) return 'FAIL';
+    seenChecks.add(e.check);
+  }
+  // At least one answered event names an address inside the pool.
+  let sawPoolAddr = false;
+  for (const e of nameEvents) {
+    if (e.outcome === null || typeof e.outcome !== 'object') continue;
+    if (e.outcome.result !== 'answered') continue;
+    const addrs = Array.isArray(e.outcome.addrs) ? e.outcome.addrs : [];
+    for (const a of addrs) {
+      if (typeof a !== 'string') continue;
+      if (addressInPoolS12(a, m.pool)) { sawPoolAddr = true; break; }
+    }
+    if (sawPoolAddr) break;
+  }
+  if (!sawPoolAddr) return 'FAIL';
+  // The private node's name reaches no event and no recorded lookup.
+  if (typeof m.privName === 'string') {
+    for (const e of m.fipsNameEvents) {
+      if (e !== null && typeof e === 'object' && e.name === m.privName) return 'FAIL';
+    }
+    if (m.lookups.names.includes(m.privName)) return 'FAIL';
+  }
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "reaches it at the
+// pool address with the path `fips-name`". Scenario 12 step 2: the
+// access node's entry reads transport `webrtc-direct`, path
+// `fips-name`, and its remote address carries an `/ip6/<addr>` whose
+// value lies inside the pool. Measurement:
+//   `{ nodeId: string, transport: string|null, path: string|null,
+//      remoteAddr: string|null, pool: string }`.
+export function verdictS12Reached(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.nodeId !== 'string') return 'FAIL';
+  if (typeof m.pool !== 'string') return 'FAIL';
+  if (m.transport !== 'webrtc-direct') return 'FAIL';
+  if (m.path !== 'fips-name') return 'FAIL';
+  if (typeof m.remoteAddr !== 'string') return 'FAIL';
+  const ip6Addr = pickIp6Component(m.remoteAddr);
+  if (ip6Addr === null) return 'FAIL';
+  if (!addressInPoolS12(ip6Addr, m.pool)) return 'FAIL';
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "reads its answers
+// byte for byte equal to its direct HTTP answers". Scenario 12 step
+// 3: each probe through the mesh client equals the access node's own
+// HTTP answer by `sha256` and `bytes`. Measurement:
+//   `{ nodeId: string,
+//      probes: Array<{ path: string,
+//                      direct: { sha256: string, bytes: number },
+//                      probe: { sha256: string, bytes: number }|null }> }`.
+export function verdictS12Probes(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.nodeId !== 'string') return 'FAIL';
+  if (!Array.isArray(m.probes) || m.probes.length === 0) return 'FAIL';
+  for (const p of m.probes) {
+    if (p === null || typeof p !== 'object') return 'FAIL';
+    if (typeof p.path !== 'string') return 'FAIL';
+    if (p.direct === null || typeof p.direct !== 'object') return 'FAIL';
+    if (typeof p.direct.sha256 !== 'string' || typeof p.direct.bytes !== 'number') return 'FAIL';
+    if (p.probe === null || typeof p.probe !== 'object') return 'FAIL';
+    if (typeof p.probe.sha256 !== 'string' || typeof p.probe.bytes !== 'number') return 'FAIL';
+    if (p.probe.sha256 !== p.direct.sha256) return 'FAIL';
+    if (p.probe.bytes !== p.direct.bytes) return 'FAIL';
+  }
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "reaches the private
+// node over FIPS through it in the same check, never looking the
+// private node up". Scenario 12 step 4: the private node's entry
+// reads transport `fips` with `via` the access node, status `ok`,
+// `trailing` or `behind`, and the private node's `.fips` name is
+// absent from the lookup list. The same-check rule reads two
+// event-ordered check numbers the client script records:
+// `privFipsCheck`, `completedChecks + 1` at the first
+// `connection`/`open` event whose peer is priv1 and transport is
+// `fips`, and `pub1AnsweredEventCheck`, the `check` field of the
+// first `fips-name` `answered` event for pub1. Both number the
+// running check the same way (→ The client's node list → "The
+// client reports what it does" — the `check` event fires at a
+// check's end). Both must be numbers, equal. Measurement:
+//   `{ privNodeId: string, pub1NodeId: string,
+//      transport: string|null, via: string|null, status: string|null,
+//      privName: string|null,
+//      lookups: { count: number, names: string[] },
+//      privFipsCheck: number|null,
+//      pub1AnsweredEventCheck: number|null }`.
+export function verdictS12Priv(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.privNodeId !== 'string') return 'FAIL';
+  if (typeof m.pub1NodeId !== 'string') return 'FAIL';
+  if (m.transport !== 'fips') return 'FAIL';
+  if (m.via !== m.pub1NodeId) return 'FAIL';
+  if (m.status !== 'ok' && m.status !== 'trailing' && m.status !== 'behind') return 'FAIL';
+  if (m.lookups === null || typeof m.lookups !== 'object') return 'FAIL';
+  if (!Array.isArray(m.lookups.names)) return 'FAIL';
+  if (typeof m.privName === 'string' && m.lookups.names.includes(m.privName)) return 'FAIL';
+  if (typeof m.privFipsCheck !== 'number') return 'FAIL';
+  if (typeof m.pub1AnsweredEventCheck !== 'number') return 'FAIL';
+  if (m.privFipsCheck !== m.pub1AnsweredEventCheck) return 'FAIL';
+  return 'PASS';
+}
+
+// MESH_INTERFACE → Acceptance → "By its name" — "the same client with
+// a direct path makes no lookup". Scenario 12 step 5: the access node
+// reads transport `webrtc-direct` with path `direct`, and the lookup
+// count is zero. Measurement:
+//   `{ nodeId: string, transport: string|null, path: string|null,
+//      lookups: { count: number, names: string[] } }`.
+export function verdictS12Direct(m) {
+  if (missing(m)) return 'skipped';
+  if (typeof m.nodeId !== 'string') return 'FAIL';
+  if (m.transport !== 'webrtc-direct') return 'FAIL';
+  if (m.path !== 'direct') return 'FAIL';
+  if (m.lookups === null || typeof m.lookups !== 'object') return 'FAIL';
+  if (!Array.isArray(m.lookups.names)) return 'FAIL';
+  if (typeof m.lookups.count !== 'number') return 'FAIL';
+  if (m.lookups.count !== 0) return 'FAIL';
+  if (m.lookups.names.length !== 0) return 'FAIL';
+  return 'PASS';
+}
+
+/**
+ * MESH_INTERFACE → FIPS → "A .fips answer is a hint for one check" —
+ * the pool test. The scenario carries the same logic as its own
+ * `addressInPool`; the verdict holds a copy so a changed import does
+ * not silently relax the rule. Pure.
+ */
+function addressInPoolS12(addr, pool) {
+  if (typeof addr !== 'string' || typeof pool !== 'string') return false;
+  const slash = pool.indexOf('/');
+  if (slash < 0) return false;
+  const poolAddr = pool.slice(0, slash);
+  const prefixLen = Number(pool.slice(slash + 1));
+  if (!Number.isInteger(prefixLen) || prefixLen < 0 || prefixLen > 128) return false;
+  let bytesA;
+  let bytesB;
+  try {
+    bytesA = expandIpv6S12(addr);
+    bytesB = expandIpv6S12(poolAddr);
+  } catch {
+    return false;
+  }
+  if (bytesA.length !== 16 || bytesB.length !== 16) return false;
+  const fullBytes = Math.floor(prefixLen / 8);
+  for (let i = 0; i < fullBytes; i += 1) {
+    if (bytesA[i] !== bytesB[i]) return false;
+  }
+  const rem = prefixLen - fullBytes * 8;
+  if (rem > 0) {
+    const mask = (0xff << (8 - rem)) & 0xff;
+    if ((bytesA[fullBytes] & mask) !== (bytesB[fullBytes] & mask)) return false;
+  }
+  return true;
+}
+
+/**
+ * Pull the first `/ip6/<addr>` component out of a multiaddr string.
+ * Reads the `/`-split parts and answers the value after the first
+ * `ip6`; answers `null` where none appears.
+ */
+function pickIp6Component(remoteAddr) {
+  if (typeof remoteAddr !== 'string') return null;
+  const parts = remoteAddr.split('/');
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    if (parts[i] === 'ip6') return parts[i + 1] ?? null;
+  }
+  return null;
+}
+
+function expandIpv6S12(text) {
+  if (typeof text !== 'string' || text.length === 0) throw new Error('empty');
+  if (text.includes('.')) throw new Error('v4-mapped not supported here');
+  const parts = text.split('::');
+  if (parts.length > 2) throw new Error('more than one ::');
+  const leftText = parts[0] ?? '';
+  const rightText = parts.length === 2 ? parts[1] : null;
+  const left = leftText === '' ? [] : leftText.split(':');
+  const right = rightText === null ? null : (rightText === '' ? [] : rightText.split(':'));
+  const groups = [];
+  if (right === null) {
+    for (const g of left) groups.push(parseGroupS12(g));
+    if (groups.length !== 8) throw new Error(`expected 8 groups, got ${groups.length}`);
+  } else {
+    const leftGroups = left.map(parseGroupS12);
+    const rightGroups = right.map(parseGroupS12);
+    const filled = 8 - leftGroups.length - rightGroups.length;
+    if (filled < 0) throw new Error('too many groups for ::');
+    for (const g of leftGroups) groups.push(g);
+    for (let i = 0; i < filled; i += 1) groups.push(0);
+    for (const g of rightGroups) groups.push(g);
+  }
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 8; i += 1) {
+    out[i * 2] = (groups[i] >> 8) & 0xff;
+    out[i * 2 + 1] = groups[i] & 0xff;
+  }
+  return out;
+}
+
+function parseGroupS12(text) {
+  if (text.length === 0 || text.length > 4) throw new Error(`group "${text}"`);
+  if (!/^[0-9a-fA-F]+$/.test(text)) throw new Error(`group "${text}"`);
+  return parseInt(text, 16);
+}

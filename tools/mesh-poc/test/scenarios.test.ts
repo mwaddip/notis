@@ -21,6 +21,7 @@ import * as s8 from '../stage/scenarios/s8-prove-once.mjs';
 import * as s9 from '../stage/scenarios/s9-through-one-node.mjs';
 import * as s10 from '../stage/scenarios/s10-through-a-stranger.mjs';
 import * as s11 from '../stage/scenarios/s11-through-a-gateway.mjs';
+import * as s12 from '../stage/scenarios/s12-by-its-name.mjs';
 
 const TOPOLOGY = {
   network: 'devnet',
@@ -2057,5 +2058,93 @@ describe('verdictS11Reread — the re-read after pub1 restarts', () => {
       ...PASS,
       probeAfter: { sha256: PASS.direct.sha256, bytes: PASS.direct.bytes + 1 },
     })).toBe('FAIL');
+  });
+});
+
+describe('s12 — webrtcDirectAddrsOf (pulls own WebRTC-direct addresses out of multiaddrs)', () => {
+  it('picks a /webrtc-direct/ entry whose /p2p/ tail is the node\'s own', () => {
+    const addrs = [
+      '/ip4/10.100.0.11/udp/4001/webrtc-direct/certhash/uEiC/p2p/12D3KooWFoo',
+      '/fips/npub1abc/p2p/12D3KooWFoo',
+    ];
+    expect(s12.webrtcDirectAddrsOf(addrs)).toEqual([
+      '/ip4/10.100.0.11/udp/4001/webrtc-direct/certhash/uEiC/p2p/12D3KooWFoo',
+    ]);
+  });
+  it('drops a /p2p-circuit/ entry (its tail is a relay\'s, not the node\'s)', () => {
+    const addrs = [
+      '/ip4/10.100.0.11/tcp/4002/p2p/12D3KooWRelay/p2p-circuit/webrtc/p2p/12D3KooWFoo',
+    ];
+    expect(s12.webrtcDirectAddrsOf(addrs)).toEqual([]);
+  });
+  it('non-array in answers []', () => {
+    expect(s12.webrtcDirectAddrsOf('not-an-array')).toEqual([]);
+    expect(s12.webrtcDirectAddrsOf(undefined)).toEqual([]);
+    expect(s12.webrtcDirectAddrsOf(null)).toEqual([]);
+  });
+});
+
+describe('s12 — relayAddrsOf (pulls a private node\'s relay addresses out of multiaddrs)', () => {
+  it('picks every /p2p-circuit/webrtc/ entry', () => {
+    const addrs = [
+      '/ip4/10.100.0.11/tcp/4002/p2p/12D3KooWRelayA/p2p-circuit/webrtc/p2p/12D3KooWPriv',
+      '/ip4/10.100.0.12/tcp/4002/p2p/12D3KooWRelayB/p2p-circuit/webrtc/p2p/12D3KooWPriv',
+      '/fips/npub1priv/p2p/12D3KooWPriv',
+    ];
+    expect(s12.relayAddrsOf(addrs)).toEqual([
+      '/ip4/10.100.0.11/tcp/4002/p2p/12D3KooWRelayA/p2p-circuit/webrtc/p2p/12D3KooWPriv',
+      '/ip4/10.100.0.12/tcp/4002/p2p/12D3KooWRelayB/p2p-circuit/webrtc/p2p/12D3KooWPriv',
+    ]);
+  });
+  it('non-array answers []', () => {
+    expect(s12.relayAddrsOf(undefined)).toEqual([]);
+  });
+});
+
+describe('s12 — fipsAddrOf (picks the first /fips/<npub>/p2p/<peer id>)', () => {
+  it('picks the FIPS entry', () => {
+    const addrs = [
+      '/ip4/10.100.0.11/udp/4001/webrtc-direct/certhash/uEiC/p2p/12D3KooWFoo',
+      '/fips/npub1abc/p2p/12D3KooWFoo',
+    ];
+    expect(s12.fipsAddrOf(addrs)).toBe('/fips/npub1abc/p2p/12D3KooWFoo');
+  });
+  it('a /fips/.../p2p-circuit/ address is not a FIPS address', () => {
+    const addrs = [
+      '/fips/npub1relay/p2p/12D3KooWRelay/p2p-circuit/webrtc/p2p/12D3KooWFoo',
+    ];
+    expect(s12.fipsAddrOf(addrs)).toBe(null);
+  });
+  it('none answered', () => {
+    expect(s12.fipsAddrOf([
+      '/ip4/10.100.0.11/udp/4001/webrtc-direct/certhash/uEiC/p2p/12D3KooWFoo',
+    ])).toBe(null);
+  });
+});
+
+describe('s12 — describe() names five steps in the scenario\'s order', () => {
+  it('describe() lists the five steps the scenario names, the fifth naming the direct path', () => {
+    const names = s12.describe();
+    expect(names.length).toBe(5);
+    expect(names[0]).toMatch(/looked up once/);
+    expect(names[1]).toMatch(/pool/);
+    expect(names[2]).toMatch(/byte for byte/);
+    expect(names[3]).toMatch(/priv1/);
+    expect(names[4]).toMatch(/direct path/);
+  });
+  it('run({dryRun:true}) returns five results, every verdict skipped', async () => {
+    const r = await s12.run({ dryRun: true, topology: TOPOLOGY, outDir: '/tmp/s12-dry' });
+    expect(r.scenario).toBe('s12');
+    expect(r.steps.length).toBe(5);
+    for (const step of r.steps) {
+      expect(step.verdict, step.name).toBe('skipped');
+    }
+  });
+  it('applyFaults records the miner-steady pause/resume pair', () => {
+    const records: string[] = [];
+    const log = { records, dryRun: false, apply: () => {}, removeAll: () => {} };
+    s12.applyFaults(log, TOPOLOGY);
+    expect(records.some((r) => r.includes('miner-steady-pause]') && r.includes('STOP'))).toBe(true);
+    expect(records.some((r) => r.includes('miner-steady-pause]') && r.includes('CONT'))).toBe(true);
   });
 });

@@ -18,6 +18,7 @@ import { NodeClient } from '../api/client.js';
 import { WriteClient, type WriteObserver } from '../api/write.js';
 import { HAND_NODE_KEY, HAND_NODE_OFF_KEY, SERVE_KEY } from './storage-keys.js';
 import { LOCAL_IDENTITY_URL } from '../mesh/local-lookup.js';
+import { fipsNamesFromBrowser } from './fips-names.js';
 import { createMeshTipVerifier } from './mesh-tip-verifier.js';
 import { createFiguresVerifier } from './figures-verifier.js';
 import { createNamesVerifier } from './names-verifier.js';
@@ -365,6 +366,18 @@ export async function startExtensionMesh(
   // point's node". The client reads `LOCAL_IDENTITY_URL` at the end of
   // a check in which no node answered.
   startOpts.localLookup = { url: LOCAL_IDENTITY_URL };
+  // WEB_INTERFACE → The extension → "The Firefox extension looks a node up
+  // by its .fips name". Where the browser offers `chrome.dns.resolve` —
+  // Firefox under the `dns` permission — the client takes the seam; the
+  // Chromium build and the hosted client hand nothing and take no `.fips`
+  // path. The read of `globalThis.chrome` answers `undefined` under a Node
+  // test without a browser environment, so the module loads there.
+  const chromeGlobal = (globalThis as { chrome?: { dns?: unknown } }).chrome;
+  const dns = chromeGlobal !== undefined
+    ? (chromeGlobal.dns as Parameters<typeof fipsNamesFromBrowser>[0])
+    : undefined;
+  const fipsNames = fipsNamesFromBrowser(dns);
+  if (fipsNames !== undefined) startOpts.fipsNames = fipsNames;
   // WEB_INTERFACE → The extension → "The mesh is the extension's first
   // path" — the reader runs a FIPS node (MESH_INTERFACE → FIPS →
   // "A reader links when a node's every other address failed"), so a node

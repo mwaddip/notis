@@ -328,6 +328,75 @@ describe('MESH_INTERFACE → FIPS: the reader\'s FIPS pass', () => {
     expect(linkEvents.some((e) => e.event === 'up' && e.via === mesh.b.id)).toBe(true);
   }, 120_000);
 
+  // MESH_INTERFACE → FIPS → "A reader looks a node up by its .fips name when
+  // nothing else reached it" — a node the FIPS pass reached over a link is
+  // never looked up by the `.fips` pass: the pass's open-connection skip
+  // takes a node out once it holds a connection, whatever the shape of its
+  // first-contact addresses. A's entry carries an own WebRTC-direct address
+  // (its real one, with the UDP port swapped for one nothing listens on, so
+  // the dial fails but the certhash and `/p2p/` tail still make the address
+  // qualify through `ownCerthashes`) and A's FIPS address; without the skip
+  // A would answer the `.fips` pass's candidate test and the resolver would
+  // be asked A's `<npub>.fips`. The skip in place, no name is looked up.
+  it('a node reached over a link by the FIPS pass is not looked up by the .fips pass', async () => {
+    const mesh = await buildMesh();
+    nodes.push(mesh.a, mesh.b, mesh.c);
+
+    // A's WebRTC-direct address with the UDP port replaced by a port that
+    // nothing listens on. `/certhash/` and `/p2p/<A>` stay as A's own, so
+    // `ownCerthashes(A.addrs, <A peer id>)` answers A's certhashes and A
+    // qualifies as a `.fips` pass candidate without the open-connection
+    // skip the pass carries. The port bind-then-close keeps the OS from
+    // handing the port out on a later retry inside the dial window.
+    const closedPort = await reserveClosedTcpPort();
+    const aBrokenWebrtc = mesh.a.webrtcAddr.replace(/\/udp\/\d+\//, `/udp/${closedPort}/`);
+
+    const namesAsked: string[] = [];
+    const resolve = async (name: string): Promise<readonly string[]> => {
+      namesAsked.push(name);
+      return [];
+    };
+
+    const captured: MeshEvent[] = [];
+    const client = await startMeshClient({
+      firstContact: [
+        { notisId: mesh.a.id, addrs: [aBrokenWebrtc, mesh.a.fipsAddr] },
+        { notisId: mesh.b.id, addrs: [mesh.b.webrtcAddr] },
+        { notisId: mesh.c.id, addrs: [mesh.c.fipsAddr] },
+      ],
+      network: NETWORK,
+      profile: PROFILE,
+      agentName: 'notis-fips-pass-test',
+      fips: true,
+      fipsNames: { resolve },
+      resolve: chainResolve(() => CHAIN, K),
+      events: (e) => captured.push(e),
+    });
+    clients.push(client);
+
+    await client.check();
+
+    const state = client.state();
+    const entryA = state.nodes.find((n) => n.notisId === mesh.a.id);
+    expect(entryA, 'A entry exists').toBeDefined();
+    expect(entryA!.transport, 'A is read over FIPS').toBe('fips');
+    expect(entryA!.via, 'A\'s link rides through B').toBe(mesh.b.id);
+
+    // The `.fips` pass asked no name — A reached via FIPS is skipped by
+    // the open-connection check; B has no FIPS address; C has no own
+    // WebRTC-direct address, so `ownCerthashes(C.addrs, …)` answers
+    // null and C is no candidate.
+    expect(namesAsked, '.fips pass asked no name').toEqual([]);
+
+    // One `fips-link` open and one `up`, both naming B — the FIPS pass
+    // opened the link and reached A through it.
+    const linkEvents = captured.filter((e): e is Extract<MeshEvent, { kind: 'fips-link' }> =>
+      e.kind === 'fips-link',
+    );
+    expect(linkEvents.some((e) => e.event === 'open' && e.via === mesh.b.id)).toBe(true);
+    expect(linkEvents.some((e) => e.event === 'up' && e.via === mesh.b.id)).toBe(true);
+  }, 120_000);
+
   it('a reader whose direct addresses answer opens no link', async () => {
     const mesh = await buildMesh();
     nodes.push(mesh.a, mesh.b, mesh.c);
