@@ -791,6 +791,7 @@ status is the write's (`WEB_INTERFACE → The extension → "The mesh is the ext
 | `PEER_DIAL_MIN_MS` | `20_000` | 20 s, the shortest deadline one node's dial gets — libp2p gives each address 6 s of its own, and a relayed address dials the relay first |
 | `RELAY_LISTEN_TIMEOUT_MS` | `10_000` | 10 s for one attempt at a relay reservation; past it the attempt is a failure and the relay is tried again on the retry cadence |
 | `CERT_RETRY_MS` | `3_600_000` | 1 h between attempts at a failed renewal |
+| `ACME_REQUEST_TIMEOUT_MS` | `30_000` | 30 s for one request to the ACME server |
 | `STUN_PORT` | `3478` | the STUN port of RFC 8489 |
 | `FAST_SET_FACTOR` | `2` | a node is in the fast set within twice the fastest's speed … |
 | `FAST_SET_SLACK_MS` | `50` | … plus 50 ms |
@@ -841,9 +842,24 @@ no witness**: the kept proof names an old tip, and is in no count.
 **A public node's operator may opt in to the secure WebSocket fallback.** The node then obtains a certificate for its
 own bare IP over ACME — the `http-01` challenge on port 80 of that IP, answered by the node itself or, where the
 operator's own server holds port 80, on `MESH_ACME_CHALLENGE_PORT` behind it — with no step by the operator after opting in,
-and renews it at half its lifetime, `notBefore + (notAfter − notBefore) / 2`. A failed renewal is retried every
-`CERT_RETRY_MS` while the current certificate serves. At `notAfter` the WebSocket listener stops, and every other
-transport carries on. A renewed certificate replaces the old one without a restart, and open connections stay up.
+and renews it at half its lifetime, `notBefore + (notAfter − notBefore) / 2`. A renewed certificate replaces the old
+one without a restart, and open connections stay up.
+
+> ⚠ **AHEAD OF CODE (2026-12-02).** The node's start waits on the authority when its certificate has expired, the
+> authority's client sleeps through a `Retry-After` on its own, the stop at `notAfter` and the retry wait behind an
+> attempt in flight, no attempt follows the stop, and a certificate obtained leaves no line: the two leads below lead
+> `@dagsocial/net`'s `src/mesh/wss.ts`, `src/mesh/acme.ts` and the node's start in `src/node.ts`, and so does
+> `ACME_REQUEST_TIMEOUT_MS` in the constant table under The client's node list.
+
+**No wait on the certificate authority holds anything else up.** The node starts on the certificate it holds: one
+before its `notAfter` serves from the start; with none, the node starts without the WebSocket listener and asks for one
+at once. Each request to the authority is made once, under `ACME_REQUEST_TIMEOUT_MS`; an answer that refuses — a 429 or
+a 5xx — fails the attempt, and a failed attempt is retried at the later of `CERT_RETRY_MS` after it and the time the
+authority's `Retry-After` names. At `notAfter` the WebSocket listener stops, whatever attempt is in flight, and every
+other transport carries on; the attempts go on, and the first certificate one obtains brings the listener back.
+
+**Each attempt leaves a line in the node's log** — the certificate obtained with its `notAfter`, or the failure with the
+authority's answer and the time of the next attempt.
 
 **The certificate is the browser's admission ticket alone.** The link inside it is authenticated by the node's key
 like every other (→ Transports). Let's Encrypt has issued IP certificates since 2026-01-15, valid 160 hours; a node
