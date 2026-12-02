@@ -1,10 +1,11 @@
-// `MESH_INTERFACE → The IP certificate` — the renewal step is a pure
-// function of the certificate and the time: `renew` at half the
-// lifetime, `serve` until then (every `nextCheckMs` capped at
-// `notAfter`), `stop-wss` at `notAfter` whatever else, and after a
-// failure `serve` until `lastFailureMs + CERT_RETRY_MS` before
-// trying again. `acmeSource.current()` reads the atomic cert+key
-// file and ignores leftover temp files.
+// `MESH_INTERFACE → The IP certificate` — `renewAtMs` reads the
+// half-life from the certificate; `nextAttemptMs` and `retryAtAfter`
+// are the pure pieces the renewal driver schedules on. The schedule
+// is: a pending retry fires at its instant; with no certificate held,
+// at once; otherwise at the half-life. A refused request's
+// `Retry-After` is honoured when later than `failure + CERT_RETRY_MS`,
+// floored at that otherwise. `acmeSource.current()` reads the atomic
+// cert+key file and ignores leftover temp files.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -13,8 +14,9 @@ import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import {
   acmeSource,
+  nextAttemptMs,
   renewAtMs,
-  renewalStep,
+  retryAtAfter,
   type IpCertificate,
 } from '../../src/mesh/acme.js';
 import { CERT_RETRY_MS } from '../../src/mesh/constants.js';
@@ -25,49 +27,51 @@ function cert(notBefore: number, notAfter: number): IpCertificate {
   return { certPem: '', keyPem: '', notBefore, notAfter };
 }
 
-describe('acme — renewAtMs and renewalStep', () => {
+describe('acme — renewAtMs, nextAttemptMs, retryAtAfter', () => {
   it('renewal at half the lifetime', () => {
     // `MESH_INTERFACE → The IP certificate` — "renews it at half its
     // lifetime, `notBefore + (notAfter − notBefore) / 2`".
     expect(renewAtMs({ notBefore: 0, notAfter: 160 * H })).toBe(80 * H);
   });
 
-  it('serve before, renew after', () => {
+  it('nextAttemptMs: at the half-life with a certificate and no pending retry', () => {
+    // With a certificate held and no refusal pending, the next
+    // attempt fires at the half-life.
     const c = cert(0, 160 * H);
-    expect(renewalStep(c, 79 * H, null)).toEqual({
-      act: 'serve',
-      nextCheckMs: 80 * H,
-    });
-    expect(renewalStep(c, 80 * H, null)).toEqual({ act: 'renew' });
+    expect(nextAttemptMs(c, null)).toBe(80 * H);
   });
 
-  it('a failed renewal retries hourly and keeps serving', () => {
-    // `MESH_INTERFACE → The IP certificate` — "A failed renewal is
-    // retried every `CERT_RETRY_MS` while the current certificate
-    // serves".
-    const c = cert(0, 160 * H);
-    expect(renewalStep(c, 90 * H, 89.5 * H)).toEqual({
-      act: 'serve',
-      nextCheckMs: 89.5 * H + CERT_RETRY_MS,
-    });
-    expect(renewalStep(c, 90.5 * H, 89.5 * H)).toEqual({ act: 'renew' });
+  it('nextAttemptMs: at once with no certificate', () => {
+    // With no certificate held the first attempt fires at once
+    // (epoch ms 0 — any clock reads past it).
+    expect(nextAttemptMs(null, null)).toBe(0);
   });
 
-  it('a retry never runs past notAfter', () => {
-    // 159.4 h + CERT_RETRY_MS (1 h) = 160.4 h; capped at
-    // notAfter = 160 h.
+  it('nextAttemptMs: at the pending retry when one is held', () => {
+    // A pending retry's instant takes precedence over the half-life
+    // and over the no-certificate-at-once rule.
     const c = cert(0, 160 * H);
-    const step = renewalStep(c, 159.5 * H, 159.4 * H);
-    expect(step.act).toBe('serve');
-    expect((step as { nextCheckMs: number }).nextCheckMs).toBe(160 * H);
+    expect(nextAttemptMs(c, 90 * H)).toBe(90 * H);
+    expect(nextAttemptMs(null, 90 * H)).toBe(90 * H);
   });
 
-  it('the listener stops at notAfter', () => {
-    // `MESH_INTERFACE → The IP certificate` — "At `notAfter` the
-    // WebSocket listener stops", whatever the failure state.
-    const c = cert(0, 160 * H);
-    expect(renewalStep(c, 160 * H, null)).toEqual({ act: 'stop-wss' });
-    expect(renewalStep(c, 160 * H, 159.5 * H)).toEqual({ act: 'stop-wss' });
+  it('retryAtAfter: a refusal with no Retry-After floors at failure + CERT_RETRY_MS', () => {
+    // `MESH_INTERFACE → The IP certificate` — "a failed attempt is
+    // retried at the later of `CERT_RETRY_MS` after it and the time
+    // the authority's `Retry-After` names".
+    expect(retryAtAfter(10 * H, null)).toBe(10 * H + CERT_RETRY_MS);
+  });
+
+  it('retryAtAfter: a Retry-After later than the floor is honoured', () => {
+    // The authority's instant takes the retry when it is later.
+    const later = 10 * H + CERT_RETRY_MS + 2 * H;
+    expect(retryAtAfter(10 * H, later)).toBe(later);
+  });
+
+  it('retryAtAfter: a Retry-After earlier than the floor is floored', () => {
+    // The floor stands when the authority's instant is earlier.
+    const earlier = 10 * H + CERT_RETRY_MS / 2;
+    expect(retryAtAfter(10 * H, earlier)).toBe(10 * H + CERT_RETRY_MS);
   });
 });
 

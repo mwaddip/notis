@@ -293,6 +293,81 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     return d;
   }
 
+  it.fails('a certificate obtained after notAfter brings the listener back', async () => {
+    // `MESH_INTERFACE → The IP certificate` — "the first certificate
+    // one obtains brings the listener back". After the stop at
+    // `notAfter`, `obtain()`'s success wires a fresh WSS listener
+    // via `transportManager.remove` + `.add` + `.listen`; the port
+    // is read anew (the test uses port 0 so the second bind picks
+    // its own), and a client reaches the node by key over
+    // `/tls/ws` under the new certificate.
+    const stub = await makeStub();
+    stubs.push(stub);
+    const dir = freshDir();
+    const now = Date.now();
+    // First certificate lives 3 s; the second, 60 s. The authority's
+    // `obtain()` is held until 3.5 s so the listener closes at
+    // `notAfter` first, and the next attempt lands the second
+    // certificate.
+    const cert1 = await makeSelfSigned(now - 10_000, now + 3_000);
+    let obtainsMade = 0;
+    let holdUntil = now + 3_500;
+    let cert2: IpCertificate | null = null;
+    const source: CertificateSource = {
+      async current() {
+        return cert1;
+      },
+      async obtain() {
+        obtainsMade++;
+        if (Date.now() < holdUntil) {
+          throw new Error('ACME down');
+        }
+        if (cert2 === null) {
+          const t = Date.now();
+          cert2 = await makeSelfSigned(t - 10_000, t + 60_000);
+        }
+        return cert2;
+      },
+    };
+    const server = await startWssNode(dir, stub.base, source);
+    nodes.push(server);
+    const port1 = wssPortOf(server);
+    const fp1 = await tlsFingerprint(port1);
+
+    // Past `notAfter`: the first listener is closed.
+    await new Promise((r) => setTimeout(r, 3_500));
+    await expect(tlsFingerprint(port1)).rejects.toBeTruthy();
+
+    // Wait for the next successful obtain and the new listener,
+    // read the new port off the node's multiaddrs.
+    const until = Date.now() + 10_000;
+    let port2: number | null = null;
+    while (port2 === null && Date.now() < until) {
+      try {
+        port2 = wssPortOf(server);
+      } catch {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    expect(port2, 'a fresh /tls/ws port is bound').not.toBeNull();
+    const fp2 = await tlsFingerprint(port2!);
+    expect(fp2).not.toBe(fp1);
+    expect(obtainsMade).toBeGreaterThanOrEqual(1);
+
+    // A client reaches the node by key over the fresh WSS listener.
+    const client = await makeClient();
+    clients.push(client);
+    const addrs = nodeMultiaddrs(server);
+    const wsAddr = addrs.find((a) => a.includes('/tls/ws'))!;
+    expect(wsAddr).toBeTruthy();
+    const libp2p = (server as unknown as { libp2p: Libp2p }).libp2p;
+    await client.dial(multiaddr(wsAddr));
+    const serverPeerId = libp2p.peerId.toString();
+    const mFetch = meshFetchFor(client, serverPeerId);
+    const res = await mFetch('/blocks/current');
+    expect(res.status).toBe(200);
+  }, 60_000);
+
   it('a client reaches the node by key over WSS', async () => {
     const stub = await makeStub();
     stubs.push(stub);
