@@ -857,7 +857,9 @@ before its `notAfter` serves from the start; with none, the node starts without 
 at once. Each request to the authority is made once, under `ACME_REQUEST_TIMEOUT_MS`; an answer that refuses — a 429 or
 a 5xx — fails the attempt, and a failed attempt is retried at the later of `CERT_RETRY_MS` after it and the time the
 authority's `Retry-After` names. At `notAfter` the WebSocket listener stops, whatever attempt is in flight, and every
-other transport carries on; the attempts go on, and the first certificate one obtains brings the listener back.
+other transport carries on; the attempts go on, and the first certificate one obtains brings the listener back. A
+listener that fails to come back is tried again `CERT_RETRY_MS` later under the certificate already obtained, with no
+new one asked for while that one holds.
 `acme-client`, the node's ACME client, carries a local patch (pnpm's `patchedDependencies`, the diff under `patches/`),
 held by a case against the patched package: with its own retry off, an error that arrived with no response — a request
 past `ACME_REQUEST_TIMEOUT_MS`, a refused connection — reaches its caller as it came.
