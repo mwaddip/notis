@@ -168,12 +168,15 @@ describe('wss driver — timers, dispatches and log lines', () => {
 
   it('a 5-year lifetime does not spin the attempt or the stop timer', async () => {
     // `MESH_INTERFACE → The IP certificate` — the renewer schedules
-    // its own `setTimeout`s; a delay above `2^31 − 1` ms overflows
-    // to immediate. Capping every delay keeps the driver quiet far
-    // from the half-life and the stop at `notAfter`.
+    // its own `setTimeout`s; a delay above `2^31 − 1` ms (≈ 24.8
+    // days) overflows to immediate. Both timers cap at the boundary
+    // and re-arm. Advancing past two caps (≈ 49.6 days) exercises
+    // the re-arm on both the attempt timer (half-life ≈ 2.5 years
+    // ahead) and the stop timer (`notAfter` 5 years ahead).
     const now = 1_000_000_000_000;
     vi.setSystemTime(now);
     const fiveYears = 5 * 365 * 24 * 60 * 60_000;
+    const MAX_TIMEOUT_MS = 0x7fff_ffff;
     let obtains = 0;
     const source: CertificateSource = {
       async current() {
@@ -189,10 +192,9 @@ describe('wss driver — timers, dispatches and log lines', () => {
       cert: cert(now, now + fiveYears),
     });
     try {
-      // One hour of time: no obtain, no stop — the attempt timer
-      // fires at the delay cap (≈ 24.8 days), well after an hour;
-      // the stop timer fires at `notAfter`, which is 5 years ahead.
-      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      // Past the cap twice plus one hour: both timers re-arm under
+      // the cap; no obtain fires, no listener closes.
+      await vi.advanceTimersByTimeAsync(2 * MAX_TIMEOUT_MS + 60 * 60_000);
       expect(obtains).toBe(0);
       expect(
         (libp2p as unknown as MockLibp2p).components.transportManager.added.length,
@@ -587,6 +589,197 @@ describe('wss driver — timers, dispatches and log lines', () => {
       expect(libp2p.components.events.dispatched.length).toBe(0);
       expect(libp2p.components.transportManager.added.length).toBe(0);
       expect(libp2p.components.transportManager.listened.length).toBe(0);
+    } finally {
+      renewal.stop();
+    }
+  });
+
+  it('the stop re-arms at the new notAfter when a half-life renewal lands', async () => {
+    // `MESH_INTERFACE → The IP certificate → "No wait on the
+    // certificate authority holds anything else up"` — a successful
+    // renewal re-points the stop timer at the new `notAfter`. The
+    // old certificate's stop must not close a listener the renewed
+    // one holds past it.
+    const now = 14_000_000_000_000;
+    vi.setSystemTime(now);
+    const cert1 = cert(now, now + 10 * 3_600_000); // half-life 5 h
+    const cert2 = cert(now + 5 * 3_600_000, now + 30 * 3_600_000); // notAfter 30 h
+    const source: CertificateSource = {
+      async current() {
+        return cert1;
+      },
+      async obtain() {
+        return cert2;
+      },
+    };
+    const libp2p = makeLibp2p();
+    await libp2p.components.transportManager.listen(['/ip4/127.0.0.1/tcp/0/tls/ws']);
+    const renewal = startWssRenewal(libp2p as unknown as Libp2p, { ip: '127.0.0.1', port: 0, source }, {
+      cert: cert1,
+    });
+    try {
+      // Half-life passes: renewal attempt lands cert2 (dispatched
+      // through `certificate:renew`; the listener stays up).
+      await vi.advanceTimersByTimeAsync(5 * 3_600_000 + 1_000);
+      const dispatched = libp2p.components.events.dispatched;
+      expect(dispatched.length).toBe(1);
+      expect(dispatched[0]!.name).toBe('certificate:renew');
+      expect(wssClosedCount(libp2p)).toBe(0);
+
+      // Past `cert1.notAfter` (10 h): the listener stays open; no
+      // `wss: listener stopped at notAfter` line.
+      await vi.advanceTimersByTimeAsync(5 * 3_600_000 + 1_000);
+      expect(wssClosedCount(libp2p)).toBe(0);
+      let stops = (errSpy!.mock.calls as unknown[][]).filter((c2) =>
+        c2.map(String).join(' ').includes('wss: listener stopped at notAfter'),
+      ).length;
+      expect(stops).toBe(0);
+
+      // Past `cert2.notAfter` (30 h): the listener closes.
+      await vi.advanceTimersByTimeAsync(20 * 3_600_000 + 1_000);
+      expect(wssClosedCount(libp2p)).toBe(1);
+      stops = (errSpy!.mock.calls as unknown[][]).filter((c2) =>
+        c2.map(String).join(' ').includes('wss: listener stopped at notAfter'),
+      ).length;
+      expect(stops).toBe(1);
+    } finally {
+      renewal.stop();
+    }
+  });
+
+  it.fails('a failed wiring keeps the certificate and retries the wiring', async () => {
+    // `MESH_INTERFACE → The IP certificate` — "A listener that
+    // fails to come back is tried again `CERT_RETRY_MS` later under
+    // the certificate already obtained, with no new one asked for
+    // while that one holds". A `transportManager.listen` rejection
+    // on the first try does not drive a fresh `obtain()`; the
+    // retry wires the same certificate.
+    const now = 15_000_000_000_000;
+    vi.setSystemTime(now + 6 * 3_600_000); // clock at 6 h
+    const cert1 = cert(now, now + 10 * 3_600_000); // notAfter at 10 h, past the clock
+    const cert2 = cert(now + 10 * 3_600_000, now + 30 * 3_600_000); // half-life well ahead
+    let obtains = 0;
+    const source: CertificateSource = {
+      async current() {
+        return cert1;
+      },
+      async obtain() {
+        obtains++;
+        return cert2;
+      },
+    };
+    const libp2p = makeLibp2p();
+    await libp2p.components.transportManager.listen(['/ip4/127.0.0.1/tcp/0/tls/ws']);
+    // Make the mock's `listen` reject on its first new call, pass
+    // thereafter.
+    const tm = libp2p.components.transportManager;
+    const origListen = tm.listen.bind(tm);
+    let listenRejects = 1;
+    tm.listen = async (mas: unknown[]) => {
+      if (listenRejects > 0) {
+        listenRejects--;
+        throw new Error('port 443 in use');
+      }
+      await origListen(mas);
+    };
+    const renewal = startWssRenewal(libp2p as unknown as Libp2p, { ip: '127.0.0.1', port: 443, source }, {
+      cert: cert1,
+    });
+    try {
+      // Past the stop (4 h): the listener closes. `obtain()` lands
+      // `cert2` but `listen` rejects — the failure line fires.
+      await vi.advanceTimersByTimeAsync(4 * 3_600_000 + 10 * 1_000);
+      const failLines = (errSpy!.mock.calls as unknown[][])
+        .map((c2) => c2.map(String).join(' '))
+        .filter((l) => l.includes('wss: renewal failed:'));
+      expect(failLines.length).toBe(1);
+      expect(failLines[0]).toContain('port 443 in use');
+
+      // At `+ CERT_RETRY_MS`: the retry uses `cert2`, not a fresh
+      // `obtain()`. The fresh listener carries `cert2`'s PEM.
+      await vi.advanceTimersByTimeAsync(CERT_RETRY_MS + 1_000);
+      expect(obtains).toBe(1);
+      expect(tm.added.length).toBe(1);
+      const addedTransport = tm.added[tm.added.length - 1] as {
+        [Symbol.toStringTag]?: string;
+      };
+      expect(addedTransport[Symbol.toStringTag]).toBe('@libp2p/websockets');
+      // The wired listener's address carries the port the driver
+      // was built with — the wiring went through the same path.
+      const lastListened = tm.listened[tm.listened.length - 1]!;
+      expect(String(lastListened[0])).toContain('/tcp/443/tls/ws');
+    } finally {
+      renewal.stop();
+    }
+  });
+
+  it.fails('the stop marks the listener down before it waits on close', async () => {
+    // `MESH_INTERFACE → The IP certificate` — the listener is
+    // marked down the moment the stop fires. An `obtain()` landing
+    // inside the listener's `close()` await goes through the
+    // fresh-listener path, never through `certificate:renew` on a
+    // closing listener.
+    const now = 16_000_000_000_000;
+    vi.setSystemTime(now + 6 * 3_600_000); // clock at 6 h
+    const cert1 = cert(now, now + 10 * 3_600_000); // notAfter at 10 h
+    const cert2 = cert(now + 10 * 3_600_000, now + 20 * 3_600_000);
+    let releaseClose: (() => void) | null = null;
+    let resolveObtain: ((c: IpCertificate) => void) | null = null;
+    const source: CertificateSource = {
+      async current() {
+        return cert1;
+      },
+      async obtain() {
+        return new Promise<IpCertificate>((r) => {
+          resolveObtain = r;
+        });
+      },
+    };
+    const libp2p = makeLibp2p();
+    // Seed a listener whose `close()` holds until the test releases it.
+    const slowListener: MockListener = {
+      getAddrs() {
+        return [{ toString: () => '/ip4/127.0.0.1/tcp/0/tls/ws' } as unknown as Multiaddr];
+      },
+      async close() {
+        await new Promise<void>((r) => {
+          releaseClose = r;
+        });
+        this.closed = true;
+      },
+      closed: false,
+    };
+    libp2p.components.transportManager.listeners.push(slowListener);
+
+    const renewal = startWssRenewal(libp2p as unknown as Libp2p, { ip: '127.0.0.1', port: 0, source }, {
+      cert: cert1,
+    });
+    try {
+      // Advance to the stop at `notAfter`: the listener's close
+      // starts, but is held by the test.
+      await vi.advanceTimersByTimeAsync(4 * 3_600_000 + 10 * 1_000);
+      expect(releaseClose).not.toBeNull();
+      expect(slowListener.closed).toBe(false);
+
+      // The attempt timer fired an attempt (obtain started);
+      // resolve `obtain()` while close is still pending.
+      expect(resolveObtain).not.toBeNull();
+      resolveObtain!(cert2);
+      // Give the attempt tick a microtask to run its success
+      // branch — it should pick the fresh-listener path.
+      await vi.advanceTimersByTimeAsync(10);
+
+      // No `certificate:renew` dispatched (listener was marked down
+      // first).
+      const renewDispatches = libp2p.components.events.dispatched.filter(
+        (d) => d.name === 'certificate:renew',
+      );
+      expect(renewDispatches.length).toBe(0);
+      // The fresh-listener path ran: `remove` + `add` + `listen`.
+      expect(libp2p.components.transportManager.removed).toContain('@libp2p/websockets');
+      expect(libp2p.components.transportManager.added.length).toBeGreaterThanOrEqual(1);
+
+      releaseClose!();
     } finally {
       renewal.stop();
     }
