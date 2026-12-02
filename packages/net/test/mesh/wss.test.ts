@@ -542,14 +542,12 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     expect(res.status).toBe(200);
   }, 30_000);
 
-  it('the node starts without a WSS listener when the initial obtain fails', async () => {
-    // `MESH_INTERFACE → The IP certificate` — "A failed renewal is
-    // retried every `CERT_RETRY_MS` while the current certificate
-    // serves"; the WSS fallback never takes the node down. With no
-    // stored certificate and an ACME server that is down, the node
-    // starts with every other transport up and no `/tls/ws`
-    // multiaddr — and the source was reached (`current()` then
-    // `obtain()` tried), so the renewal driver is running.
+  it('the node starts without a WSS listener when no certificate is stored', async () => {
+    // `MESH_INTERFACE → The IP certificate` → "No wait on the
+    // certificate authority holds anything else up". With no stored
+    // certificate the node starts without the WSS listener and every
+    // other transport carries on; the renewer then asks the authority
+    // for one at once in the background.
     const stub = await makeStub();
     stubs.push(stub);
     const dir = freshDir();
@@ -578,10 +576,64 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     const mFetch = meshFetchFor(client, serverPeerId);
     const res = await mFetch('/blocks/current');
     expect(res.status).toBe(200);
-    // The renewal driver reached the source at start: `current()`
-    // (nothing), `obtain()` (ACME down). Without the wiring, no
-    // call lands.
+    // `source.current()` is read at start; `obtain()` runs in the
+    // background after `node.start()` returns — wait for it by
+    // condition.
     expect(currentCalls, 'source.current() is read at start').toBeGreaterThanOrEqual(1);
-    expect(obtainCalls, 'source.obtain() is tried when current() answers null').toBeGreaterThanOrEqual(1);
+    const until = Date.now() + 1_000;
+    while (obtainCalls === 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(obtainCalls, 'source.obtain() runs in the background').toBeGreaterThanOrEqual(1);
+  }, 30_000);
+
+  it('the node starts at once with an expired certificate and an authority that never answers', async () => {
+    // `MESH_INTERFACE → The IP certificate` → "No wait on the
+    // certificate authority holds anything else up". `initialCertificate`
+    // reads `source.current()` alone: an expired certificate yields
+    // `null`, and `node.start()` resolves without awaiting `obtain()`;
+    // the renewer asks the authority in the background.
+    const stub = await makeStub();
+    stubs.push(stub);
+    const dir = freshDir();
+    const expired = await makeSelfSigned(
+      Date.now() - 20 * 3_600_000,
+      Date.now() - 10 * 3_600_000,
+    );
+    let obtainCalls = 0;
+    const source: CertificateSource = {
+      async current() { return expired; },
+      async obtain() {
+        obtainCalls++;
+        return new Promise<IpCertificate>(() => {
+          /* never resolves */
+        });
+      },
+    };
+    const started = Date.now();
+    const server = await startWssNode(dir, stub.base, source);
+    nodes.push(server);
+    // `node.start()` returns promptly even with an `obtain()` that
+    // never answers — well under the vitest-forks-pool budget a slow
+    // start would need.
+    expect(Date.now() - started).toBeLessThan(10_000);
+
+    const addrs = nodeMultiaddrs(server);
+    expect(addrs.some((a) => a.includes('/tls/ws'))).toBe(false);
+    const tcpAddr = await firstTcpAddr(server);
+    const client = await makeClient();
+    clients.push(client);
+    await client.dial(multiaddr(tcpAddr));
+    const libp2p = (server as unknown as { libp2p: Libp2p }).libp2p;
+    const serverPeerId = libp2p.peerId.toString();
+    const mFetch = meshFetchFor(client, serverPeerId);
+    const res = await mFetch('/blocks/current');
+    expect(res.status).toBe(200);
+    // `obtain()` is reached in the background; wait by condition.
+    const until = Date.now() + 1_000;
+    while (obtainCalls === 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(obtainCalls, 'source.obtain() runs in the background').toBeGreaterThanOrEqual(1);
   }, 30_000);
 });

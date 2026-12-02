@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Libp2p, Listener } from '@libp2p/interface';
 import type { Multiaddr } from '@multiformats/multiaddr';
-import { startWssRenewal } from '../../src/mesh/wss.js';
+import { initialCertificate, startWssRenewal } from '../../src/mesh/wss.js';
 import {
   AcmeRefusedError,
   type CertificateSource,
@@ -589,5 +589,42 @@ describe('wss driver — timers, dispatches and log lines', () => {
     } finally {
       renewal.stop();
     }
+  });
+});
+
+describe('initialCertificate — start reads the file alone', () => {
+  it('start never asks the authority', async () => {
+    // `MESH_INTERFACE → The IP certificate` → "No wait on the
+    // certificate authority holds anything else up". `initialCertificate`
+    // reads `source.current()` alone: a certificate before `notAfter`
+    // serves at start; anything else answers `null` and the renewer
+    // asks for one at once after the node is up.
+    const now = 13_000_000_000_000;
+    const good = cert(now, now + 10 * 3_600_000);
+    const expired = cert(now - 20 * 3_600_000, now - 10 * 3_600_000);
+    let obtainCalls = 0;
+
+    async function run(current: IpCertificate | null): Promise<IpCertificate | null> {
+      const src: CertificateSource = {
+        async current() {
+          return current;
+        },
+        async obtain() {
+          obtainCalls++;
+          throw new Error('obtain should not be called at start');
+        },
+      };
+      return await initialCertificate({
+        ip: '127.0.0.1',
+        port: 0,
+        source: src,
+        clock: () => now,
+      });
+    }
+
+    expect(await run(null)).toBeNull();
+    expect(await run(expired)).toBeNull();
+    expect(await run(good)).toBe(good);
+    expect(obtainCalls).toBe(0);
   });
 });
