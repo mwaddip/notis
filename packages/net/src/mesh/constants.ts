@@ -47,6 +47,12 @@ export const RELAY_LISTEN_TIMEOUT_MS: 10000 = 10000;
 export const CERT_RETRY_MS: 3600000 = 3600000;
 
 /**
+ * MESH_INTERFACE → The IP certificate → "No wait on the certificate authority
+ * holds anything else up" — the deadline for one request to the ACME server.
+ */
+export const ACME_REQUEST_TIMEOUT_MS: 30000 = 30000;
+
+/**
  * MESH_INTERFACE → FIPS → "A node's FIPS address is `/fips/<npub>/p2p/<peer id>`"
  * — the `fips` multiaddr protocol's code, in multicodec's private-use range.
  */

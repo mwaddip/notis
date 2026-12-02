@@ -64,7 +64,7 @@ function startStub(answers: NewOrderAnswer[]): Promise<StubHandle> {
         const idx = state.newOrderCount;
         state.newOrderCount += 1;
         const answer = answers[Math.min(idx, answers.length - 1)];
-        answer(res);
+        if (answer !== undefined) answer(res);
       });
       return;
     }
@@ -94,7 +94,7 @@ describe('acmeSource — the request refusal', () => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   });
 
-  it.fails('a 429 fails the attempt at once with the detail and the Retry-After', async () => {
+  it('a 429 fails the attempt at once with the detail and the Retry-After', async () => {
     const t0 = Date.now();
     const stub = await startStub([
       (res) => {
@@ -136,7 +136,7 @@ describe('acmeSource — the request refusal', () => {
     expect(stub.state.newOrderCount, 'one new-order request seen').toBe(1);
   }, 10_000);
 
-  it.fails('a 503 whose Retry-After is an HTTP date names that instant', async () => {
+  it('a 503 whose Retry-After is an HTTP date names that instant', async () => {
     const future = new Date(Date.now() + 3 * 60 * 60 * 1000);
     const futureHttp = future.toUTCString();
     const stub = await startStub([
@@ -172,7 +172,7 @@ describe('acmeSource — the request refusal', () => {
     expect(err.retryAtMs, 'retryAtMs names the HTTP-date instant').toBe(Date.parse(futureHttp));
   }, 10_000);
 
-  it.fails('a refusal with no Retry-After carries none', async () => {
+  it('a refusal with no Retry-After carries none', async () => {
     const stub = await startStub([
       (res) => {
         res.setHeader('content-type', 'application/problem+json');
@@ -205,7 +205,7 @@ describe('acmeSource — the request refusal', () => {
     expect(err.retryAtMs, 'retryAtMs is null').toBeNull();
   }, 10_000);
 
-  it.fails('a request the server never answers fails at the request timeout', async () => {
+  it('a request the server never answers fails at the request timeout', async () => {
     const stub = await startStub([
       () => {
         // Hold the response — the test asserts the request times out.
@@ -237,7 +237,7 @@ describe('acmeSource — the request refusal', () => {
     expect(err.message, 'the error names the timeout').toMatch(/300/);
   }, 10_000);
 
-  it.fails('a badNonce answer is still retried', async () => {
+  it('a badNonce answer is still retried', async () => {
     const stub = await startStub([
       (res) => {
         res.setHeader('content-type', 'application/problem+json');
