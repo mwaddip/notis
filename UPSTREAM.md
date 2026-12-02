@@ -1,9 +1,10 @@
 # Upstream
 
 Notis carries a few changes to its dependencies as local patches — pnpm's `patchedDependencies`, the diffs under
-`patches/` — each stated in `contracts/MESH_INTERFACE.md → "libp2p is pinned."` or, for the FIPS packages, `→ FIPS →
-"The FIPS packages are pinned by release tarball"`, and held by a case against the patched package. This file names
-where each change stands upstream. A patch leaves the tree when a release of its package carries the change.
+`patches/` — each stated in `contracts/MESH_INTERFACE.md → "libp2p is pinned."`, for the FIPS packages in `→ FIPS → "The
+FIPS packages are pinned by release tarball"`, or for `acme-client` in `→ The IP certificate`, and held by a case
+against the patched package. This file names where each change stands upstream. A patch leaves the tree when a release
+of its package carries the change.
 
 **Status read 2026-12-02.** Upstream moves without a commit here, so a status is as of its reading;
 `gh pr view <n> -R <repo>` answers the current one.
@@ -54,3 +55,5 @@ where each change stands upstream. A patch leaves the tree when a release of its
   a direct peer while the router runs.
 - `@libp2p/http-utils@2.0.6` — the package's `browser` map sends `stream-to-socket.js` to a browser module, keeping the
   Node-side server adapter out of the browser's import path.
+- `acme-client@5.4.0` — with its own retry off, an error that arrived with no response — a request past its timeout, a
+  refused connection — reaches its caller as it came (`contracts/MESH_INTERFACE.md → The IP certificate`).
