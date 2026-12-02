@@ -172,7 +172,11 @@ describe('wss driver — timers, dispatches and log lines', () => {
     // days) overflows to immediate. Both timers cap at the boundary
     // and re-arm. Advancing past two caps (≈ 49.6 days) exercises
     // the re-arm on both the attempt timer (half-life ≈ 2.5 years
-    // ahead) and the stop timer (`notAfter` 5 years ahead).
+    // ahead) and the stop timer (`notAfter` 5 years ahead). A
+    // seeded `/tls/ws` listener holds the stop's re-arm: a premature
+    // stop would close it, so the case reads that the listener
+    // stays open and no `wss: listener stopped at notAfter` line
+    // fires.
     const now = 1_000_000_000_000;
     vi.setSystemTime(now);
     const fiveYears = 5 * 365 * 24 * 60 * 60_000;
@@ -187,19 +191,24 @@ describe('wss driver — timers, dispatches and log lines', () => {
         return cert(now, now + fiveYears);
       },
     };
-    const libp2p = makeLibp2p() as unknown as Libp2p;
-    const renewal = startWssRenewal(libp2p, { ip: '127.0.0.1', port: 0, source }, {
+    const libp2p = makeLibp2p();
+    // `createLibp2p` wires a `/tls/ws` listener when the node starts
+    // with an initial certificate; the mock seeds one to match.
+    await libp2p.components.transportManager.listen(['/ip4/127.0.0.1/tcp/0/tls/ws']);
+    const renewal = startWssRenewal(libp2p as unknown as Libp2p, { ip: '127.0.0.1', port: 0, source }, {
       cert: cert(now, now + fiveYears),
     });
     try {
       // Past the cap twice plus one hour: both timers re-arm under
-      // the cap; no obtain fires, no listener closes.
+      // the cap; no obtain fires, no listener closes, no stop line.
       await vi.advanceTimersByTimeAsync(2 * MAX_TIMEOUT_MS + 60 * 60_000);
       expect(obtains).toBe(0);
-      expect(
-        (libp2p as unknown as MockLibp2p).components.transportManager.added.length,
-      ).toBe(0);
-      expect(wssClosedCount(libp2p as unknown as MockLibp2p)).toBe(0);
+      expect(libp2p.components.transportManager.added.length).toBe(0);
+      expect(wssClosedCount(libp2p)).toBe(0);
+      const stopLines = (errSpy!.mock.calls as unknown[][]).filter((c2) =>
+        c2.map(String).join(' ').includes('wss: listener stopped at notAfter'),
+      );
+      expect(stopLines.length).toBe(0);
     } finally {
       renewal.stop();
     }
