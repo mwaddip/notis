@@ -213,6 +213,25 @@ export function startWssRenewal(
     await closeListener();
   };
 
+  // One wire-and-log helper for both the wire-retry path and the
+  // obtain-success path. On success, `wireFreshListener` logs the
+  // `listener wired after retry succeeded` line and this helper sets
+  // `listenerUp = true` and clears `pendingRetryAtMs`. On failure,
+  // the `listener failed to come back` line fires and
+  // `pendingRetryAtMs` holds the next try.
+  const tryWire = async (c: IpCertificate): Promise<void> => {
+    try {
+      await wireFreshListener(c);
+      listenerUp = true;
+      pendingRetryAtMs = null;
+    } catch (e) {
+      pendingRetryAtMs = retryAtAfter(clock(), null);
+      console.error(
+        `wss: listener failed to come back: ${(e as Error).message}; next try ${new Date(pendingRetryAtMs).toISOString()}`,
+      );
+    }
+  };
+
   const attemptTick = async (targetMs: number): Promise<void> => {
     attemptTimer = null;
     if (stopped) return;
@@ -228,31 +247,14 @@ export function startWssRenewal(
     // while that one holds". A held certificate before its
     // half-life with the listener down means the previous wiring
     // failed: retry the wiring under that certificate, no new
-    // `obtain()`.
+    // `obtain()`, no new `certificate obtained` line.
     if (
       !listenerUp
       && current !== null
       && clock() < renewAtMs(current)
     ) {
-      let wireError: Error | null = null;
-      try {
-        await wireFreshListener(current);
-        listenerUp = true;
-      } catch (e) {
-        wireError = e as Error;
-      }
+      await tryWire(current);
       if (stopped) return;
-      if (wireError === null) {
-        pendingRetryAtMs = null;
-        console.error(
-          `wss: certificate obtained, notAfter ${new Date(current.notAfter).toISOString()}`,
-        );
-      } else {
-        pendingRetryAtMs = retryAtAfter(clock(), null);
-        console.error(
-          `wss: renewal failed: wire failed: ${wireError.message}; next attempt ${new Date(pendingRetryAtMs).toISOString()}`,
-        );
-      }
       scheduleAttempt(nextAttemptMs(current, pendingRetryAtMs));
       return;
     }
@@ -276,53 +278,33 @@ export function startWssRenewal(
       }
       failureMessage = (e as Error).message;
     }
-    // A `stop()` past the `obtain()` wires nothing: `stopped` is
-    // the node shutting down.
+    // A `stop()` past the `obtain()` wires nothing.
     if (stopped) return;
     if (nextCert !== null) {
       // The certificate is on disk the moment `acmeSource.obtain()`
-      // returns, so a wiring failure keeps it as `current`: the
-      // retry runs the wiring again under the same certificate.
+      // returns; keep it as `current` whatever the wiring does.
       current = nextCert;
+      pendingRetryAtMs = null;
+      console.error(
+        `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
+      );
+      // The stop follows `current`: arming here holds for both the
+      // dispatch branch and the wire branch, so a wire that fails
+      // and later succeeds still stops at this certificate's
+      // `notAfter`.
+      scheduleStop(nextCert.notAfter);
       if (listenerUp) {
         dispatchRenew(nextCert);
-        pendingRetryAtMs = null;
-        console.error(
-          `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
-        );
-        scheduleStop(nextCert.notAfter);
       } else {
-        let wireError: Error | null = null;
-        try {
-          await wireFreshListener(nextCert);
-          listenerUp = true;
-        } catch (e) {
-          wireError = e as Error;
-        }
-        if (stopped) return;
-        if (wireError === null) {
-          pendingRetryAtMs = null;
-          console.error(
-            `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
-          );
-          scheduleStop(nextCert.notAfter);
-        } else {
-          pendingRetryAtMs = retryAtAfter(clock(), null);
-          console.error(
-            `wss: renewal failed: wire failed: ${wireError.message}; next attempt ${new Date(pendingRetryAtMs).toISOString()}`,
-          );
-          // `scheduleStop` still armed at `nextCert.notAfter` from a
-          // prior success if any; nothing new to arm here while the
-          // listener is down.
-        }
+        await tryWire(nextCert);
       }
     } else {
-      const failureMs = clock();
-      pendingRetryAtMs = retryAtAfter(failureMs, refusedRetryAtMs);
+      pendingRetryAtMs = retryAtAfter(clock(), refusedRetryAtMs);
       console.error(
         `wss: renewal failed: ${failureMessage}; next attempt ${new Date(pendingRetryAtMs).toISOString()}`,
       );
     }
+    if (stopped) return;
     scheduleAttempt(nextAttemptMs(current, pendingRetryAtMs));
   };
 

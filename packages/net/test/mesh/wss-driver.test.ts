@@ -656,7 +656,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('a failed wiring keeps the certificate and retries the wiring', async () => {
+  it('a failed wiring keeps the certificate and retries the wiring', async () => {
     // `MESH_INTERFACE → The IP certificate` — "A listener that
     // fails to come back is tried again `CERT_RETRY_MS` later under
     // the certificate already obtained, with no new one asked for
@@ -824,7 +824,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('the stop follows current when a wire retry succeeds', async () => {
+  it('the stop follows current when a wire retry succeeds', async () => {
     // `MESH_INTERFACE → The IP certificate` — "a failed attempt is
     // retried at the later of `CERT_RETRY_MS` after it and the time
     // the authority's `Retry-After` names". A wire retry serves the
