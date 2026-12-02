@@ -848,8 +848,9 @@ one without a restart, and open connections stay up.
 > ⚠ **AHEAD OF CODE (2026-12-02).** The node's start waits on the authority when its certificate has expired, the
 > authority's client sleeps through a `Retry-After` on its own, the stop at `notAfter` and the retry wait behind an
 > attempt in flight, no attempt follows the stop, and a certificate obtained leaves no line: the two leads below lead
-> `@dagsocial/net`'s `src/mesh/wss.ts`, `src/mesh/acme.ts` and the node's start in `src/node.ts`, and so does
-> `ACME_REQUEST_TIMEOUT_MS` in the constant table under The client's node list.
+> `@dagsocial/net`'s `src/mesh/wss.ts`, `src/mesh/acme.ts` and the node's start in `src/node.ts`, and so do
+> `ACME_REQUEST_TIMEOUT_MS` in the constant table under The client's node list and the sentence on `acme-client`'s
+> patch.
 
 **No wait on the certificate authority holds anything else up.** The node starts on the certificate it holds: one
 before its `notAfter` serves from the start; with none, the node starts without the WebSocket listener and asks for one
@@ -857,6 +858,9 @@ at once. Each request to the authority is made once, under `ACME_REQUEST_TIMEOUT
 a 5xx — fails the attempt, and a failed attempt is retried at the later of `CERT_RETRY_MS` after it and the time the
 authority's `Retry-After` names. At `notAfter` the WebSocket listener stops, whatever attempt is in flight, and every
 other transport carries on; the attempts go on, and the first certificate one obtains brings the listener back.
+`acme-client`, the node's ACME client, carries a local patch (pnpm's `patchedDependencies`, the diff under `patches/`),
+held by a case against the patched package: with its own retry off, an error that arrived with no response — a request
+past `ACME_REQUEST_TIMEOUT_MS`, a refused connection — reaches its caller as it came.
 
 **Each attempt leaves a line in the node's log** — the certificate obtained with its `notAfter`, or the failure with the
 authority's answer and the time of the next attempt.
