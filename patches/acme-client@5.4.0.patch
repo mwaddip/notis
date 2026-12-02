@@ -1,0 +1,16 @@
+diff --git a/src/axios.js b/src/axios.js
+index b62c92b1563d5c024e1e7a974f7e31e6816db3d8..9837934eedfe3677d2bd6ee59a59095f4c7ae8e2 100644
+--- a/src/axios.js
++++ b/src/axios.js
+@@ -112,6 +112,11 @@ instance.interceptors.response.use(null, async (error) => {
+         }
+     }
+ 
++    /* A response-less error past the retry block reaches the caller as it came */
++    if (!response) {
++        return Promise.reject(error);
++    }
++
+     /* Validate and return response */
+     return validateStatus(response);
+ });

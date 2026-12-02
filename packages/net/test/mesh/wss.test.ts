@@ -293,6 +293,82 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     return d;
   }
 
+  it('a certificate obtained after notAfter brings the listener back', async () => {
+    // `MESH_INTERFACE → The IP certificate` — "the first certificate
+    // one obtains brings the listener back". After the stop at
+    // `notAfter`, `obtain()`'s success wires a fresh WSS listener
+    // via `transportManager.remove` + `.add` + `.listen`; the port
+    // is read anew (the test uses port 0 so the second bind picks
+    // its own), and a client reaches the node by key over
+    // `/tls/ws` under the new certificate.
+    const stub = await makeStub();
+    stubs.push(stub);
+    const dir = freshDir();
+    const now = Date.now();
+    // First certificate lives 3 s; the second, 60 s. The authority's
+    // `obtain()` is held until 3.5 s — the listener closes at
+    // `notAfter` while the attempt is in flight, and the attempt
+    // then resolves with the second certificate, which wires a
+    // fresh listener.
+    const cert1 = await makeSelfSigned(now - 10_000, now + 3_000);
+    let obtainsMade = 0;
+    const holdUntil = now + 3_500;
+    let cert2: IpCertificate | null = null;
+    const source: CertificateSource = {
+      async current() {
+        return cert1;
+      },
+      async obtain() {
+        obtainsMade++;
+        while (Date.now() < holdUntil) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        if (cert2 === null) {
+          const t = Date.now();
+          cert2 = await makeSelfSigned(t - 10_000, t + 60_000);
+        }
+        return cert2;
+      },
+    };
+    const server = await startWssNode(dir, stub.base, source);
+    nodes.push(server);
+    const port1 = wssPortOf(server);
+    const fp1 = await tlsFingerprint(port1);
+
+    // Past `notAfter`: the first listener is closed.
+    await new Promise((r) => setTimeout(r, 3_500));
+    await expect(tlsFingerprint(port1)).rejects.toBeTruthy();
+
+    // Wait for the next successful obtain and the new listener,
+    // read the new port off the node's multiaddrs.
+    const until = Date.now() + 10_000;
+    let port2: number | null = null;
+    while (port2 === null && Date.now() < until) {
+      try {
+        port2 = wssPortOf(server);
+      } catch {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    expect(port2, 'a fresh /tls/ws port is bound').not.toBeNull();
+    const fp2 = await tlsFingerprint(port2!);
+    expect(fp2).not.toBe(fp1);
+    expect(obtainsMade).toBeGreaterThanOrEqual(1);
+
+    // A client reaches the node by key over the fresh WSS listener.
+    const client = await makeClient();
+    clients.push(client);
+    const addrs = nodeMultiaddrs(server);
+    const wsAddr = addrs.find((a) => a.includes('/tls/ws'))!;
+    expect(wsAddr).toBeTruthy();
+    const libp2p = (server as unknown as { libp2p: Libp2p }).libp2p;
+    await client.dial(multiaddr(wsAddr));
+    const serverPeerId = libp2p.peerId.toString();
+    const mFetch = meshFetchFor(client, serverPeerId);
+    const res = await mFetch('/blocks/current');
+    expect(res.status).toBe(200);
+  }, 60_000);
+
   it('a client reaches the node by key over WSS', async () => {
     const stub = await makeStub();
     stubs.push(stub);
@@ -466,14 +542,12 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     expect(res.status).toBe(200);
   }, 30_000);
 
-  it('the node starts without a WSS listener when the initial obtain fails', async () => {
-    // `MESH_INTERFACE → The IP certificate` — "A failed renewal is
-    // retried every `CERT_RETRY_MS` while the current certificate
-    // serves"; the WSS fallback never takes the node down. With no
-    // stored certificate and an ACME server that is down, the node
-    // starts with every other transport up and no `/tls/ws`
-    // multiaddr — and the source was reached (`current()` then
-    // `obtain()` tried), so the renewal driver is running.
+  it('the node starts without a WSS listener when no certificate is stored', async () => {
+    // `MESH_INTERFACE → The IP certificate` → "No wait on the
+    // certificate authority holds anything else up". With no stored
+    // certificate the node starts without the WSS listener and every
+    // other transport carries on; the renewer then asks the authority
+    // for one at once in the background.
     const stub = await makeStub();
     stubs.push(stub);
     const dir = freshDir();
@@ -502,10 +576,64 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     const mFetch = meshFetchFor(client, serverPeerId);
     const res = await mFetch('/blocks/current');
     expect(res.status).toBe(200);
-    // The renewal driver reached the source at start: `current()`
-    // (nothing), `obtain()` (ACME down). Without the wiring, no
-    // call lands.
+    // `source.current()` is read at start; `obtain()` runs in the
+    // background after `node.start()` returns — wait for it by
+    // condition.
     expect(currentCalls, 'source.current() is read at start').toBeGreaterThanOrEqual(1);
-    expect(obtainCalls, 'source.obtain() is tried when current() answers null').toBeGreaterThanOrEqual(1);
+    const until = Date.now() + 1_000;
+    while (obtainCalls === 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(obtainCalls, 'source.obtain() runs in the background').toBeGreaterThanOrEqual(1);
+  }, 30_000);
+
+  it('the node starts at once with an expired certificate and an authority that never answers', async () => {
+    // `MESH_INTERFACE → The IP certificate` → "No wait on the
+    // certificate authority holds anything else up". `initialCertificate`
+    // reads `source.current()` alone: an expired certificate yields
+    // `null`, and `node.start()` resolves without awaiting `obtain()`;
+    // the renewer asks the authority in the background.
+    const stub = await makeStub();
+    stubs.push(stub);
+    const dir = freshDir();
+    const expired = await makeSelfSigned(
+      Date.now() - 20 * 3_600_000,
+      Date.now() - 10 * 3_600_000,
+    );
+    let obtainCalls = 0;
+    const source: CertificateSource = {
+      async current() { return expired; },
+      async obtain() {
+        obtainCalls++;
+        return new Promise<IpCertificate>(() => {
+          /* never resolves */
+        });
+      },
+    };
+    const started = Date.now();
+    const server = await startWssNode(dir, stub.base, source);
+    nodes.push(server);
+    // `node.start()` returns promptly even with an `obtain()` that
+    // never answers — well under the vitest-forks-pool budget a slow
+    // start would need.
+    expect(Date.now() - started).toBeLessThan(10_000);
+
+    const addrs = nodeMultiaddrs(server);
+    expect(addrs.some((a) => a.includes('/tls/ws'))).toBe(false);
+    const tcpAddr = await firstTcpAddr(server);
+    const client = await makeClient();
+    clients.push(client);
+    await client.dial(multiaddr(tcpAddr));
+    const libp2p = (server as unknown as { libp2p: Libp2p }).libp2p;
+    const serverPeerId = libp2p.peerId.toString();
+    const mFetch = meshFetchFor(client, serverPeerId);
+    const res = await mFetch('/blocks/current');
+    expect(res.status).toBe(200);
+    // `obtain()` is reached in the background; wait by condition.
+    const until = Date.now() + 1_000;
+    while (obtainCalls === 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(obtainCalls, 'source.obtain() runs in the background').toBeGreaterThanOrEqual(1);
   }, 30_000);
 });

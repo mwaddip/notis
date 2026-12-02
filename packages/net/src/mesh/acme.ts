@@ -1,16 +1,17 @@
 // MESH_INTERFACE → The IP certificate — a public node that opts in to
 // the secure WebSocket fallback obtains a certificate for its own bare
 // IP over ACME (`http-01`, port 80 of the IP) and renews it at half
-// the lifetime. `renewAtMs` and `renewalStep` are pure; `acmeSource`
-// is node-only — it reads and writes files under `<stateDir>/acme/`
-// mode 0600 (`MESH_INTERFACE → Place in the workspace`).
+// the lifetime. `renewAtMs`, `nextAttemptMs` and `retryAtAfter` are
+// pure; `acmeSource` is node-only — it reads and writes files under
+// `<stateDir>/acme/` mode 0600 (`MESH_INTERFACE → Place in the
+// workspace`).
 
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { X509Certificate, randomBytes } from 'node:crypto';
 import acme from 'acme-client';
-import { CERT_RETRY_MS } from './constants.js';
+import { ACME_REQUEST_TIMEOUT_MS, CERT_RETRY_MS } from './constants.js';
 
 export interface IpCertificate {
   readonly certPem: string;
@@ -24,10 +25,120 @@ export interface CertificateSource {
   obtain(): Promise<IpCertificate>;
 }
 
-export type RenewalStep =
-  | { readonly act: 'serve'; readonly nextCheckMs: number }
-  | { readonly act: 'renew' }
-  | { readonly act: 'stop-wss' };
+/**
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up". The authority's refusal carries
+ * its status, the problem detail from the body and the epoch ms its
+ * `Retry-After` names (seconds added to the time the response
+ * arrived, or an HTTP date parsed), or `null` when the header is
+ * absent or does not parse.
+ */
+export class AcmeRefusedError extends Error {
+  readonly status: number;
+  readonly retryAtMs: number | null;
+  constructor(status: number, detail: string, retryAtMs: number | null) {
+    super(`HTTP ${status}: ${detail}`);
+    this.name = 'AcmeRefusedError';
+    this.status = status;
+    this.retryAtMs = retryAtMs;
+  }
+}
+
+/**
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up". The authority's `Retry-After`
+ * header read as an epoch ms instant: a non-negative integer seconds
+ * from the time the response arrived, or an HTTP-date parsed;
+ * anything else answers `null`.
+ */
+function parseRetryAfter(header: string | undefined, receiptMs: number): number | null {
+  if (header === undefined) return null;
+  const trimmed = header.trim();
+  if (trimmed === '') return null;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return receiptMs + seconds * 1000;
+    }
+    return null;
+  }
+  const date = Date.parse(trimmed);
+  if (Number.isFinite(date)) return date;
+  return null;
+}
+
+/**
+ * The problem detail read off an ACME error body — the string
+ * `detail` field by RFC 7807, or the whole body as JSON otherwise.
+ */
+function problemDetail(data: unknown): string {
+  if (data === null || data === undefined) return '';
+  if (typeof data === 'string') return data;
+  if (typeof data === 'object') {
+    const d = data as { detail?: unknown; error?: { detail?: unknown } };
+    if (typeof d.detail === 'string') return d.detail;
+    const inner = d.error;
+    if (inner !== null && typeof inner === 'object') {
+      const e = inner as { detail?: unknown };
+      if (typeof e.detail === 'string') return e.detail;
+    }
+    try {
+      return JSON.stringify(data);
+    } catch {
+      return '';
+    }
+  }
+  return String(data);
+}
+
+/**
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up". A response interceptor on
+ * acme-client's module-wide axios instance throws `AcmeRefusedError`
+ * for a 429 or a 5xx — acme-client hands those through as fulfilled
+ * responses under `validateStatus: null`, so the interceptor's
+ * fulfilled branch reads them. A response-less error reaches its
+ * caller as it came: acme-client's own local patch returns it
+ * unchanged (`patches/acme-client@5.4.0.patch`), and axios's own
+ * timeout message already names the deadline. Every other status
+ * passes through, so the 400 `badNonce` retry runs. acme-client's
+ * own retry is turned off beside the interceptor so a refusal never
+ * compounds.
+ */
+interface AcmeAxiosResponse {
+  status: number;
+  data: unknown;
+  headers: Record<string, string | undefined>;
+}
+interface AcmeAxios {
+  defaults: { acmeSettings: { retryMaxAttempts: number }; timeout: number };
+  interceptors: {
+    response: {
+      use(onFulfilled: (r: AcmeAxiosResponse) => AcmeAxiosResponse): void;
+    };
+  };
+}
+
+let interceptorInstalled = false;
+
+function installInterceptor(): void {
+  if (interceptorInstalled) return;
+  interceptorInstalled = true;
+  const axiosInstance = acme.axios as unknown as AcmeAxios;
+  axiosInstance.defaults.acmeSettings.retryMaxAttempts = 0;
+  axiosInstance.interceptors.response.use((response: AcmeAxiosResponse): AcmeAxiosResponse => {
+    const status = response.status;
+    if (status === 429 || (status >= 500 && status <= 599)) {
+      const receiptMs = Date.now();
+      throw new AcmeRefusedError(
+        status,
+        problemDetail(response.data),
+        parseRetryAfter(response.headers?.['retry-after'], receiptMs),
+      );
+    }
+    return response;
+  });
+}
 
 /**
  * `MESH_INTERFACE → The IP certificate` — "renews it at half its
@@ -40,28 +151,35 @@ export function renewAtMs(
 }
 
 /**
- * `MESH_INTERFACE → The IP certificate` — the renewal timer's state
- * transition. `stop-wss` at or past `notAfter`; a pending failure
- * holds the renewer at `serve` until `lastFailureMs + CERT_RETRY_MS`;
- * otherwise `renew` at or past the half-life, and `serve` before it.
- * Every `serve.nextCheckMs` is capped at `notAfter`, so a retry never
- * schedules a check past the stop.
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up" — the epoch ms instant the next
+ * attempt is scheduled for. A pending retry takes precedence; with
+ * none, at once with no certificate held and the half-life
+ * otherwise.
  */
-export function renewalStep(
-  c: IpCertificate,
-  nowMs: number,
-  lastFailureMs: number | null,
-): RenewalStep {
-  if (nowMs >= c.notAfter) return { act: 'stop-wss' };
-  const notAfter = c.notAfter;
-  if (lastFailureMs !== null) {
-    const retryAt = lastFailureMs + CERT_RETRY_MS;
-    if (nowMs >= retryAt) return { act: 'renew' };
-    return { act: 'serve', nextCheckMs: Math.min(retryAt, notAfter) };
-  }
-  const renewAt = renewAtMs(c);
-  if (nowMs >= renewAt) return { act: 'renew' };
-  return { act: 'serve', nextCheckMs: Math.min(renewAt, notAfter) };
+export function nextAttemptMs(
+  c: IpCertificate | null,
+  retryAtMs: number | null,
+): number {
+  if (retryAtMs !== null) return retryAtMs;
+  if (c === null) return 0;
+  return renewAtMs(c);
+}
+
+/**
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up" — a failed attempt's next
+ * attempt lands at the later of `CERT_RETRY_MS` after the failure
+ * and the authority's `Retry-After`; the floor stands when the
+ * authority's instant is absent or earlier.
+ */
+export function retryAtAfter(
+  failureMs: number,
+  refusedRetryAtMs: number | null,
+): number {
+  const floor = failureMs + CERT_RETRY_MS;
+  if (refusedRetryAtMs !== null) return Math.max(floor, refusedRetryAtMs);
+  return floor;
 }
 
 const ACCOUNT_KEY_FILE = 'account.key';
@@ -91,9 +209,12 @@ export function acmeSource(o: {
   ip: string;
   stateDir: string;
   challengePort?: number;
+  requestTimeoutMs?: number;
 }): CertificateSource {
+  installInterceptor();
   const acmeDir = join(o.stateDir, 'acme');
   const challengePort = o.challengePort ?? 80;
+  const requestTimeoutMs = o.requestTimeoutMs ?? ACME_REQUEST_TIMEOUT_MS;
 
   return {
     async current(): Promise<IpCertificate | null> {
@@ -114,6 +235,7 @@ export function acmeSource(o: {
     },
 
     async obtain(): Promise<IpCertificate> {
+      (acme.axios as unknown as AcmeAxios).defaults.timeout = requestTimeoutMs;
       await mkdir(acmeDir, { recursive: true });
 
       // Account key: created on first `obtain`, reused thereafter.

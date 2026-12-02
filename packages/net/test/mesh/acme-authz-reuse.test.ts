@@ -59,6 +59,13 @@ vi.mock('acme-client', () => ({
         Buffer.from('csr'),
       ]),
     },
+    // `acmeSource` reaches into acme-client's module-wide axios
+    // instance to install a response interceptor and set the request
+    // timeout (`MESH_INTERFACE → The IP certificate`).
+    axios: {
+      defaults: { acmeSettings: { retryMaxAttempts: 5 }, timeout: 0 },
+      interceptors: { response: { use: vi.fn() } },
+    },
   },
 }));
 
