@@ -1,24 +1,26 @@
 // MESH_INTERFACE → Transports / The IP certificate — a public node's
 // secure WebSocket fallback. `WssOptions` names the TLS WebSocket
 // listener's bind address, the certificate source and (for tests) the
-// clock the renewal step reads. `startWssRenewal` drives the renewal
-// timer against a running libp2p host: with a certificate at start it
-// swaps in place at the half-life; with no certificate at start it
-// waits for `obtain()` and then wires the WSS listener in through
-// `transportManager.add` and `.listen`; at `notAfter` it closes the
-// one WSS listener. Node-only: libp2p's node-side WebSocket transport
-// drives Node's https server.
+// clock the renewal driver reads. `startWssRenewal` drives two timers
+// of its own — the attempt and the stop — against a running libp2p
+// host: a success with the listener up swaps the certificate in place
+// via `certificate:renew`; with the listener down it wires a fresh
+// listener through `transportManager.remove` + `.add` + `.listen`.
+// Node-only: libp2p's node-side WebSocket transport drives Node's
+// https server.
 
 import { webSockets, type WebSocketsComponents } from '@libp2p/websockets';
 import type { Libp2p, Listener } from '@libp2p/interface';
 import { multiaddr } from '@multiformats/multiaddr';
 import { isIPv6 } from 'node:net';
 import {
-  renewalStep,
+  AcmeRefusedError,
+  nextAttemptMs,
+  renewAtMs,
+  retryAtAfter,
   type CertificateSource,
   type IpCertificate,
 } from './acme.js';
-import { CERT_RETRY_MS } from './constants.js';
 
 export interface WssOptions {
   readonly port: number;
@@ -34,10 +36,19 @@ export interface WssRenewal {
 /**
  * `setTimeout` fires immediately on a delay above `2^31 − 1` ms
  * (≈24.8 days): on a long-lived certificate the renewer would spin
- * against the CA. Cap every schedule at this boundary; `renewalStep`
- * runs again when the capped tick fires and reschedules.
+ * against the CA. Cap every schedule at this boundary; both the
+ * attempt timer and the stop timer re-arm when a capped tick fires.
  */
 const MAX_TIMEOUT_MS = 0x7fff_ffff;
+
+/**
+ * The transport tag libp2p's transport manager keys the WebSocket
+ * transport under (`@libp2p/websockets`'s own `Symbol.toStringTag`);
+ * one transport per tag, so `remove` drops the stopped listener
+ * before a fresh `add` under the same tag passes the one-per-tag
+ * check.
+ */
+const WS_TRANSPORT_TAG = '@libp2p/websockets';
 
 /**
  * `MESH_INTERFACE → Place in the workspace / Transports` — reach into
@@ -57,6 +68,7 @@ interface Libp2pInternals {
     getListeners(): Listener[];
     add(t: unknown): void;
     listen(mas: unknown[]): Promise<void>;
+    remove(key: string): Promise<void>;
   };
 }
 
@@ -83,12 +95,10 @@ function findWssListener(internals: Libp2pInternals): Listener | null {
 
 /**
  * `MESH_INTERFACE → The IP certificate` — load the certificate the
- * WSS listener starts under. Reads `source.current()`; if it holds a
- * cert still before `notAfter`, that cert serves at start (the
- * renewal timer renews it, even if it is already past the half-life).
- * If `current()` is null or past `notAfter`, calls `source.obtain()`;
- * a failure returns null so the node starts without the WSS listener
- * and the renewer retries. The `clock` option is for tests.
+ * WSS listener starts under. Reads `source.current()` alone: a
+ * certificate before `notAfter` serves at start, anything else
+ * returns `null` so the node starts without the WSS listener and the
+ * renewer asks for one at once. The `clock` option is for tests.
  */
 export async function initialCertificate(
   opts: WssOptions,
@@ -96,38 +106,40 @@ export async function initialCertificate(
   const clock = opts.clock ?? Date.now;
   const existing = await opts.source.current();
   if (existing !== null && clock() < existing.notAfter) return existing;
-  try {
-    return await opts.source.obtain();
-  } catch (e) {
-    console.error(`wss: initial obtain failed: ${(e as Error).message}`);
-    return null;
-  }
+  return null;
 }
 
 /**
- * `MESH_INTERFACE → The IP certificate` — drive the renewal timer
- * against a started libp2p host. With a certificate in `state.cert`:
- * the next certificate is written in place via the
- * `certificate:renew` event, which `@libp2p/websockets@10.1.25`
- * answers by replacing its https server (open TLS connections stay
- * up on the old one; new handshakes see the new certificate). On
- * `stop-wss` the one WSS listener closes while every other transport
- * carries on. With `state.cert === null`: the driver waits
- * `CERT_RETRY_MS` since `state.lastFailureMs`, calls `obtain()`, and
- * on success registers `@libp2p/websockets` through
- * `transportManager.add` and `.listen` so the `/tls/ws` listener
- * appears at that moment.
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up". The renewer drives two timers of
+ * its own — the next attempt and the stop at `notAfter` — against a
+ * started libp2p host. Never two attempts at once; the attempts go on
+ * after the stop; the first certificate one obtains brings the
+ * listener back. With the listener up, a success writes the next
+ * certificate through `certificate:renew`, which
+ * `@libp2p/websockets@10.1.25` answers by replacing its https server.
+ * With the listener down, a success removes any WebSocket transport
+ * left registered and adds a fresh one through
+ * `transportManager.remove` + `.add` + `.listen`. Each attempt leaves
+ * one line in the node's log.
  */
 export function startWssRenewal(
   libp2p: Libp2p,
   opts: WssOptions,
-  state: { cert: IpCertificate | null; lastFailureMs: number | null },
+  state: { cert: IpCertificate | null },
 ): WssRenewal {
   const internals = resolveInternals(libp2p);
   const clock = opts.clock ?? Date.now;
   let current: IpCertificate | null = state.cert;
-  let lastFailureMs: number | null = state.lastFailureMs;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  // The listener is up at start iff the initial certificate wired it
+  // through `createLibp2p`; without one the node starts with no WSS
+  // listener (MESH_INTERFACE → The IP certificate → "the node starts
+  // without the WebSocket listener and asks for one at once").
+  let listenerUp = state.cert !== null;
+  let pendingRetryAtMs: number | null = null;
+  let inFlight = false;
+  let attemptTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
 
   const dispatchRenew = (c: IpCertificate): void => {
@@ -136,7 +148,13 @@ export function startWssRenewal(
     });
   };
 
-  const addFirstListener = async (c: IpCertificate): Promise<void> => {
+  const wireFreshListener = async (c: IpCertificate): Promise<void> => {
+    // Drop the stopped WebSocket transport the manager still holds;
+    // `transportManager.add` throws on a second transport under one
+    // tag (`libp2p@3.5.1/dist/src/transport-manager.js:37`). The
+    // `remove` at `:257` closes any listeners the manager carries
+    // under the tag and clears the map, so the fresh `add` passes.
+    await internals.transportManager.remove(WS_TRANSPORT_TAG);
     const components = (libp2p as unknown as { components: WebSocketsComponents })
       .components;
     const transport = webSockets({
@@ -149,102 +167,132 @@ export function startWssRenewal(
     console.error('wss: listener wired after retry succeeded');
   };
 
-  const stopWss = async (): Promise<void> => {
+  const closeListener = async (): Promise<void> => {
     const l = findWssListener(internals);
-    if (l === null) {
-      console.error('wss: no listener to stop at notAfter');
-      return;
-    }
+    if (l === null) return;
     // `WebSocketListener.close` is public API; it is not expected to
     // throw and a surprise is worth seeing, so no `catch` wraps it.
     await l.close();
+    listenerUp = false;
     console.error('wss: listener stopped at notAfter');
   };
 
-  const scheduleAt = (nextCheckMs: number): void => {
+  const scheduleAttempt = (whenMs: number): void => {
     if (stopped) return;
-    const raw = Math.max(0, nextCheckMs - clock());
+    if (attemptTimer !== null) clearTimeout(attemptTimer);
+    const raw = Math.max(0, whenMs - clock());
     const delay = Math.min(raw, MAX_TIMEOUT_MS);
-    timer = setTimeout(() => {
-      void tick();
+    attemptTimer = setTimeout(() => {
+      void attemptTick(whenMs);
     }, delay);
   };
 
-  const tryObtain = async (): Promise<void> => {
-    try {
-      const next = await opts.source.obtain();
-      // A successful `obtain` whose output renewalStep still answers
-      // `renew` for (clock skew, a CA handing out a half-spent
-      // certificate) would loop against the CA with no throttle.
-      // Treat as a failure: one log, `lastFailureMs` set, next try
-      // waits `CERT_RETRY_MS`.
-      const after = renewalStep(next, clock(), null);
-      if (after.act === 'renew') {
-        throw new Error('obtained cert already past the half-life');
-      }
-      if (current === null) {
-        await addFirstListener(next);
-      } else {
-        dispatchRenew(next);
-      }
-      current = next;
-      lastFailureMs = null;
-    } catch (e) {
-      lastFailureMs = clock();
-      console.error(`wss: renewal failed: ${(e as Error).message}`);
-    }
-  };
-
-  const tick = async (): Promise<void> => {
+  const scheduleStop = (notAfterMs: number): void => {
     if (stopped) return;
-    if (current === null) {
-      // No certificate yet — retry at `lastFailureMs + CERT_RETRY_MS`.
-      const nextMs =
-        lastFailureMs !== null ? lastFailureMs + CERT_RETRY_MS : clock();
-      if (clock() < nextMs) {
-        scheduleAt(nextMs);
-        return;
-      }
-      await tryObtain();
+    if (stopTimer !== null) clearTimeout(stopTimer);
+    const raw = Math.max(0, notAfterMs - clock());
+    const delay = Math.min(raw, MAX_TIMEOUT_MS);
+    stopTimer = setTimeout(() => {
       if (stopped) return;
-      planNext();
-      return;
-    }
-    const step = renewalStep(current, clock(), lastFailureMs);
-    if (step.act === 'serve') {
-      scheduleAt(step.nextCheckMs);
-      return;
-    }
-    if (step.act === 'stop-wss') {
-      await stopWss();
-      return;
-    }
-    await tryObtain();
+      if (clock() >= notAfterMs) {
+        void stopTick();
+      } else {
+        // Re-arm — the delay was capped at `MAX_TIMEOUT_MS`.
+        scheduleStop(notAfterMs);
+      }
+    }, delay);
+  };
+
+  const stopTick = async (): Promise<void> => {
+    stopTimer = null;
     if (stopped) return;
-    planNext();
+    await closeListener();
   };
 
-  const planNext = (): void => {
-    if (current === null) {
-      const nextMs =
-        lastFailureMs !== null ? lastFailureMs + CERT_RETRY_MS : clock();
-      scheduleAt(nextMs);
+  const attemptTick = async (targetMs: number): Promise<void> => {
+    attemptTimer = null;
+    if (stopped) return;
+    // The attempt is only due when the clock has reached its
+    // target; a capped delay re-arms under `MAX_TIMEOUT_MS`.
+    if (clock() < targetMs) {
+      scheduleAttempt(targetMs);
       return;
     }
-    const step = renewalStep(current, clock(), lastFailureMs);
-    if (step.act === 'serve') scheduleAt(step.nextCheckMs);
-    else if (step.act === 'stop-wss') void stopWss();
-    else scheduleAt(clock());
+    // One request to the authority at a time
+    // (`MESH_INTERFACE → The IP certificate` → "Each request to the
+    // authority is made once").
+    if (inFlight) return;
+    inFlight = true;
+    let nextCert: IpCertificate | null = null;
+    let refusedRetryAtMs: number | null = null;
+    let failureMessage: string | null = null;
+    try {
+      const got = await opts.source.obtain();
+      // A successful `obtain` whose output is still past the
+      // half-life (clock skew, a half-spent certificate) would loop
+      // the driver against the authority — treat as a failure with
+      // no authority `Retry-After`.
+      if (clock() >= renewAtMs(got)) {
+        failureMessage = 'obtained cert already past the half-life';
+      } else {
+        nextCert = got;
+      }
+    } catch (e) {
+      if (e instanceof AcmeRefusedError) {
+        refusedRetryAtMs = e.retryAtMs;
+      }
+      failureMessage = (e as Error).message;
+    } finally {
+      inFlight = false;
+    }
+    // A `stop()` after `obtain()` landed wires nothing
+    // (`MESH_INTERFACE → The IP certificate` — the driver's only act
+    // past stop is a stale log the node has shut down to see).
+    if (stopped) return;
+    if (nextCert !== null) {
+      if (listenerUp) {
+        dispatchRenew(nextCert);
+      } else {
+        try {
+          await wireFreshListener(nextCert);
+          listenerUp = true;
+        } catch (e) {
+          failureMessage = `wire failed: ${(e as Error).message}`;
+          nextCert = null;
+        }
+      }
+    }
+    if (stopped) return;
+    if (nextCert !== null) {
+      current = nextCert;
+      pendingRetryAtMs = null;
+      console.error(
+        `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
+      );
+      scheduleStop(nextCert.notAfter);
+    } else {
+      const failureMs = clock();
+      pendingRetryAtMs = retryAtAfter(failureMs, refusedRetryAtMs);
+      console.error(
+        `wss: renewal failed: ${failureMessage}; next attempt ${new Date(pendingRetryAtMs).toISOString()}`,
+      );
+    }
+    scheduleAttempt(nextAttemptMs(current, pendingRetryAtMs));
   };
 
-  planNext();
+  if (current !== null) scheduleStop(current.notAfter);
+  scheduleAttempt(nextAttemptMs(current, pendingRetryAtMs));
 
   return {
     stop(): void {
       stopped = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
+      if (attemptTimer !== null) {
+        clearTimeout(attemptTimer);
+        attemptTimer = null;
+      }
+      if (stopTimer !== null) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
       }
     },
   };

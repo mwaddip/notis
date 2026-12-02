@@ -293,7 +293,7 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     return d;
   }
 
-  it.fails('a certificate obtained after notAfter brings the listener back', async () => {
+  it('a certificate obtained after notAfter brings the listener back', async () => {
     // `MESH_INTERFACE → The IP certificate` — "the first certificate
     // one obtains brings the listener back". After the stop at
     // `notAfter`, `obtain()`'s success wires a fresh WSS listener
@@ -306,12 +306,13 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
     const dir = freshDir();
     const now = Date.now();
     // First certificate lives 3 s; the second, 60 s. The authority's
-    // `obtain()` is held until 3.5 s so the listener closes at
-    // `notAfter` first, and the next attempt lands the second
-    // certificate.
+    // `obtain()` is held until 3.5 s — the listener closes at
+    // `notAfter` while the attempt is in flight, and the attempt
+    // then resolves with the second certificate, which wires a
+    // fresh listener.
     const cert1 = await makeSelfSigned(now - 10_000, now + 3_000);
     let obtainsMade = 0;
-    let holdUntil = now + 3_500;
+    const holdUntil = now + 3_500;
     let cert2: IpCertificate | null = null;
     const source: CertificateSource = {
       async current() {
@@ -319,8 +320,8 @@ describe('wss — the IP certificate and the secure WebSocket fallback', () => {
       },
       async obtain() {
         obtainsMade++;
-        if (Date.now() < holdUntil) {
-          throw new Error('ACME down');
+        while (Date.now() < holdUntil) {
+          await new Promise((r) => setTimeout(r, 50));
         }
         if (cert2 === null) {
           const t = Date.now();

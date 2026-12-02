@@ -138,10 +138,6 @@ function cert(notBefore: number, notAfter: number): IpCertificate {
   return { certPem: 'C', keyPem: 'K', notBefore, notAfter };
 }
 
-function heldListenerCount(libp2p: MockLibp2p): number {
-  return libp2p.components.transportManager.listeners.length;
-}
-
 function wssClosedCount(libp2p: MockLibp2p): number {
   // Every listener held or dropped: the real transport manager's
   // `remove` closes a listener and then forgets it, so the mock keeps
@@ -170,7 +166,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     errSpy = null;
   });
 
-  it.fails('a 5-year lifetime does not spin the attempt or the stop timer', async () => {
+  it('a 5-year lifetime does not spin the attempt or the stop timer', async () => {
     // `MESH_INTERFACE → The IP certificate` — the renewer schedules
     // its own `setTimeout`s; a delay above `2^31 − 1` ms overflows
     // to immediate. Capping every delay keeps the driver quiet far
@@ -207,7 +203,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('an obtain that lands past the half-life is treated as a failure', async () => {
+  it('an obtain that lands past the half-life is treated as a failure', async () => {
     // A clock skew or a CA handing out a half-spent certificate
     // would make the driver loop on obtain. Treat as a failure (one
     // renewal failed log, retry waits `CERT_RETRY_MS`).
@@ -246,7 +242,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('the WSS listener appears when the first attempt succeeds', async () => {
+  it('the WSS listener appears when the first attempt succeeds', async () => {
     // `MESH_INTERFACE → The IP certificate` — a node starts without
     // the WSS listener when no certificate is held at start; the
     // first attempt (fired at once, `nextAttemptMs(null, null) = 0`)
@@ -308,7 +304,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     ).toThrow(/components\.\{events,transportManager\}/);
   });
 
-  it.fails('the listener stops at notAfter while an attempt is in flight', async () => {
+  it('the listener stops at notAfter while an attempt is in flight', async () => {
     // `MESH_INTERFACE → The IP certificate` → "At `notAfter` the
     // WebSocket listener stops, whatever attempt is in flight". The
     // stop timer fires on its own; the held `obtain()` keeps running.
@@ -348,7 +344,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('an attempt in flight is never doubled', async () => {
+  it('an attempt in flight is never doubled', async () => {
     // `MESH_INTERFACE → The IP certificate` — one request to the
     // authority at a time. A re-arming attempt timer that would
     // fire while an attempt is in flight skips the call.
@@ -380,7 +376,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('after the stop the attempts go on and the first certificate brings the listener back', async () => {
+  it('after the stop the attempts go on and the first certificate brings the listener back', async () => {
     // `MESH_INTERFACE → The IP certificate` — "the attempts go on,
     // and the first certificate one obtains brings the listener
     // back". The listener is wired via `transportManager.remove`
@@ -436,7 +432,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('a Retry-After past CERT_RETRY_MS is honoured', async () => {
+  it('a Retry-After past CERT_RETRY_MS is honoured', async () => {
     // `MESH_INTERFACE → The IP certificate` — a failed attempt
     // retries at the LATER of `CERT_RETRY_MS` after it and the
     // authority's `Retry-After`.
@@ -473,7 +469,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('a Retry-After short of CERT_RETRY_MS is floored', async () => {
+  it('a Retry-After short of CERT_RETRY_MS is floored', async () => {
     // `MESH_INTERFACE → The IP certificate` — the floor stands when
     // the authority's `Retry-After` is earlier than
     // `failure + CERT_RETRY_MS`.
@@ -505,7 +501,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('each attempt leaves one line in the journal', async () => {
+  it('each attempt leaves one line in the journal', async () => {
     // `MESH_INTERFACE → The IP certificate` → "Each attempt leaves
     // a line in the node's log — the certificate obtained with its
     // `notAfter`, or the failure with the authority's answer and
@@ -555,7 +551,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('stop() while an attempt is in flight wires nothing when it lands', async () => {
+  it('stop() while an attempt is in flight wires nothing when it lands', async () => {
     // `MESH_INTERFACE → The IP certificate` — the renewer's `stop()`
     // is the node's shutdown: a late successful obtain must not
     // wire a listener nothing holds the lifecycle of.

@@ -897,11 +897,9 @@ export class NetNode {
     // `MESH_INTERFACE → The IP certificate` — the WSS listener needs
     // its TLS certificate and key at libp2p construction time, so
     // the initial certificate is resolved before `createLibp2p` runs.
-    // `initialCertificate` returns null when `current()` reads
-    // nothing (or an expired cert) and `obtain()` fails: the node
-    // then starts without the WSS listener and the renewal timer
-    // retries every `CERT_RETRY_MS` until a certificate arrives.
-    // The WSS fallback never takes the node down.
+    // `initialCertificate` answers `null` when no stored certificate
+    // is still valid, and the node then starts without the WSS
+    // listener; the renewer asks for one at once.
     let wssOptions: WssOptions | null = null;
     let wssInitialCert: IpCertificate | null = null;
     // NET_INTERFACE → "A mesh node runs a FIPS stack" — the
@@ -1451,18 +1449,19 @@ export class NetNode {
       }
 
       // `MESH_INTERFACE → The IP certificate` — the renewal driver
-      // swaps the WSS listener's certificate in place at half the
-      // lifetime, closes it at `notAfter`, and with no initial cert
-      // retries `obtain()` every `CERT_RETRY_MS` and wires the
-      // listener in on the first successful retry. Started after
-      // `libp2p.start()` because its first tick runs
-      // `transportManager.listen()`, which answers only on a started
-      // libp2p; its `resolveInternals` read of the shared bus reaches
-      // a started node alone.
+      // holds the attempt and the stop timers of its own: it swaps
+      // the WSS listener's certificate in place at half the
+      // lifetime, closes the listener at `notAfter` whatever an
+      // attempt is in flight, and keeps attempting after the stop
+      // until the first certificate obtains and wires a fresh
+      // listener in. With no initial certificate the first attempt
+      // fires at once. Started after `libp2p.start()` because its
+      // wiring runs `transportManager.listen()`, which answers only
+      // on a started libp2p; its `resolveInternals` read of the
+      // shared bus reaches a started node alone.
       if (wssOptions !== null) {
         this.wssRenewal = startWssRenewal(libp2p, wssOptions, {
           cert: wssInitialCert,
-          lastFailureMs: wssInitialCert === null ? Date.now() : null,
         });
       }
 

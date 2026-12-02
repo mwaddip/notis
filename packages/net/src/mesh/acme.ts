@@ -1,9 +1,10 @@
 // MESH_INTERFACE → The IP certificate — a public node that opts in to
 // the secure WebSocket fallback obtains a certificate for its own bare
 // IP over ACME (`http-01`, port 80 of the IP) and renews it at half
-// the lifetime. `renewAtMs` and `renewalStep` are pure; `acmeSource`
-// is node-only — it reads and writes files under `<stateDir>/acme/`
-// mode 0600 (`MESH_INTERFACE → Place in the workspace`).
+// the lifetime. `renewAtMs`, `nextAttemptMs` and `retryAtAfter` are
+// pure; `acmeSource` is node-only — it reads and writes files under
+// `<stateDir>/acme/` mode 0600 (`MESH_INTERFACE → Place in the
+// workspace`).
 
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -23,11 +24,6 @@ export interface CertificateSource {
   current(): Promise<IpCertificate | null>;
   obtain(): Promise<IpCertificate>;
 }
-
-export type RenewalStep =
-  | { readonly act: 'serve'; readonly nextCheckMs: number }
-  | { readonly act: 'renew' }
-  | { readonly act: 'stop-wss' };
 
 /**
  * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
@@ -155,28 +151,35 @@ export function renewAtMs(
 }
 
 /**
- * `MESH_INTERFACE → The IP certificate` — the renewal timer's state
- * transition. `stop-wss` at or past `notAfter`; a pending failure
- * holds the renewer at `serve` until `lastFailureMs + CERT_RETRY_MS`;
- * otherwise `renew` at or past the half-life, and `serve` before it.
- * Every `serve.nextCheckMs` is capped at `notAfter`, so a retry never
- * schedules a check past the stop.
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up" — the epoch ms instant the next
+ * attempt is scheduled for. A pending retry takes precedence; with
+ * none, at once with no certificate held and the half-life
+ * otherwise.
  */
-export function renewalStep(
-  c: IpCertificate,
-  nowMs: number,
-  lastFailureMs: number | null,
-): RenewalStep {
-  if (nowMs >= c.notAfter) return { act: 'stop-wss' };
-  const notAfter = c.notAfter;
-  if (lastFailureMs !== null) {
-    const retryAt = lastFailureMs + CERT_RETRY_MS;
-    if (nowMs >= retryAt) return { act: 'renew' };
-    return { act: 'serve', nextCheckMs: Math.min(retryAt, notAfter) };
-  }
-  const renewAt = renewAtMs(c);
-  if (nowMs >= renewAt) return { act: 'renew' };
-  return { act: 'serve', nextCheckMs: Math.min(renewAt, notAfter) };
+export function nextAttemptMs(
+  c: IpCertificate | null,
+  retryAtMs: number | null,
+): number {
+  if (retryAtMs !== null) return retryAtMs;
+  if (c === null) return 0;
+  return renewAtMs(c);
+}
+
+/**
+ * `MESH_INTERFACE → The IP certificate` → "a failed attempt is
+ * retried at the later of `CERT_RETRY_MS` after it and the time the
+ * authority's `Retry-After` names". The floor stands when the
+ * authority's instant is absent or earlier than `failureMs +
+ * CERT_RETRY_MS`.
+ */
+export function retryAtAfter(
+  failureMs: number,
+  refusedRetryAtMs: number | null,
+): number {
+  const floor = failureMs + CERT_RETRY_MS;
+  if (refusedRetryAtMs !== null) return Math.max(floor, refusedRetryAtMs);
+  return floor;
 }
 
 const ACCOUNT_KEY_FILE = 'account.key';
