@@ -305,9 +305,10 @@ describe('wss driver — timers, dispatches and log lines', () => {
   });
 
   it('the listener stops at notAfter while an attempt is in flight', async () => {
-    // `MESH_INTERFACE → The IP certificate` → "At `notAfter` the
-    // WebSocket listener stops, whatever attempt is in flight". The
-    // stop timer fires on its own; the held `obtain()` keeps running.
+    // `MESH_INTERFACE → The IP certificate → "No wait on the
+    // certificate authority holds anything else up"` — the stop
+    // timer fires on its own at `notAfter`; the held `obtain()`
+    // keeps running.
     const now = 5_000_000_000_000;
     vi.setSystemTime(now + 6 * 3_600_000); // clock at 6 h
     const c = cert(now, now + 10 * 3_600_000); // notAfter at 10 h
@@ -502,10 +503,10 @@ describe('wss driver — timers, dispatches and log lines', () => {
   });
 
   it('each attempt leaves one line in the journal', async () => {
-    // `MESH_INTERFACE → The IP certificate` → "Each attempt leaves
-    // a line in the node's log — the certificate obtained with its
-    // `notAfter`, or the failure with the authority's answer and
-    // the time of the next attempt".
+    // `MESH_INTERFACE → The IP certificate → "Each attempt leaves
+    // a line in the node's log"` — the certificate obtained with
+    // its `notAfter`, or the failure with the authority's answer
+    // and the time of the next attempt.
     const now = 10_000_000_000_000;
     vi.setSystemTime(now);
     const retryAt = now + 2 * 3_600_000;

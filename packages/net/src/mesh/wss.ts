@@ -133,8 +133,8 @@ export function startWssRenewal(
   let current: IpCertificate | null = state.cert;
   // The listener is up at start iff the initial certificate wired it
   // through `createLibp2p`; without one the node starts with no WSS
-  // listener (MESH_INTERFACE → The IP certificate → "the node starts
-  // without the WebSocket listener and asks for one at once").
+  // listener (`MESH_INTERFACE → The IP certificate → "No wait on the
+  // certificate authority holds anything else up"`).
   let listenerUp = state.cert !== null;
   let pendingRetryAtMs: number | null = null;
   let inFlight = false;
@@ -219,8 +219,8 @@ export function startWssRenewal(
       return;
     }
     // One request to the authority at a time
-    // (`MESH_INTERFACE → The IP certificate` → "Each request to the
-    // authority is made once").
+    // (`MESH_INTERFACE → The IP certificate → "No wait on the
+    // certificate authority holds anything else up"`).
     if (inFlight) return;
     inFlight = true;
     let nextCert: IpCertificate | null = null;

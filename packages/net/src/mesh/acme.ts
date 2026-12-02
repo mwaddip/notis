@@ -167,11 +167,11 @@ export function nextAttemptMs(
 }
 
 /**
- * `MESH_INTERFACE → The IP certificate` → "a failed attempt is
- * retried at the later of `CERT_RETRY_MS` after it and the time the
- * authority's `Retry-After` names". The floor stands when the
- * authority's instant is absent or earlier than `failureMs +
- * CERT_RETRY_MS`.
+ * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
+ * authority holds anything else up" — a failed attempt's next
+ * attempt lands at the later of `CERT_RETRY_MS` after the failure
+ * and the authority's `Retry-After`; the floor stands when the
+ * authority's instant is absent or earlier.
  */
 export function retryAtAfter(
   failureMs: number,
