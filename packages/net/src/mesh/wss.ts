@@ -6,8 +6,10 @@
 // host: a success with the listener up swaps the certificate in place
 // via `certificate:renew`; with the listener down it wires a fresh
 // listener through `transportManager.remove` + `.add` + `.listen`.
-// Node-only: libp2p's node-side WebSocket transport drives Node's
-// https server.
+// A wiring that fails keeps the certificate as `current` and the
+// retry runs the wiring again with it, no new certificate asked for
+// while that one holds. Node-only: libp2p's node-side WebSocket
+// transport drives Node's https server.
 
 import { webSockets, type WebSocketsComponents } from '@libp2p/websockets';
 import type { Libp2p, Listener } from '@libp2p/interface';
@@ -43,10 +45,10 @@ const MAX_TIMEOUT_MS = 0x7fff_ffff;
 
 /**
  * The transport tag libp2p's transport manager keys the WebSocket
- * transport under (`@libp2p/websockets`'s own `Symbol.toStringTag`);
- * one transport per tag, so `remove` drops the stopped listener
- * before a fresh `add` under the same tag passes the one-per-tag
- * check.
+ * transport under (`@libp2p/websockets`'s own `Symbol.toStringTag`).
+ * libp2p's transport manager refuses a second transport under one
+ * tag; `remove` closes any listeners it holds under this tag, so a
+ * fresh `add` passes.
  */
 const WS_TRANSPORT_TAG = '@libp2p/websockets';
 
@@ -137,7 +139,6 @@ export function startWssRenewal(
   // certificate authority holds anything else up"`).
   let listenerUp = state.cert !== null;
   let pendingRetryAtMs: number | null = null;
-  let inFlight = false;
   let attemptTimer: ReturnType<typeof setTimeout> | null = null;
   let stopTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
@@ -150,10 +151,9 @@ export function startWssRenewal(
 
   const wireFreshListener = async (c: IpCertificate): Promise<void> => {
     // Drop the stopped WebSocket transport the manager still holds;
-    // `transportManager.add` throws on a second transport under one
-    // tag (`libp2p@3.5.1/dist/src/transport-manager.js:37`). The
-    // `remove` at `:257` closes any listeners the manager carries
-    // under the tag and clears the map, so the fresh `add` passes.
+    // the transport manager refuses a second transport under one
+    // tag, and `remove` closes the listeners it carries under the
+    // tag, so the fresh `add` passes.
     await internals.transportManager.remove(WS_TRANSPORT_TAG);
     const components = (libp2p as unknown as { components: WebSocketsComponents })
       .components;
@@ -168,12 +168,16 @@ export function startWssRenewal(
   };
 
   const closeListener = async (): Promise<void> => {
+    // Mark the listener down before the await — an `obtain()` landing
+    // inside `close()` sees `listenerUp === false` and goes through
+    // the fresh-listener path, never dispatching `certificate:renew`
+    // to a closing listener.
+    listenerUp = false;
     const l = findWssListener(internals);
     if (l === null) return;
     // `WebSocketListener.close` is public API; it is not expected to
     // throw and a surprise is worth seeing, so no `catch` wraps it.
     await l.close();
-    listenerUp = false;
     console.error('wss: listener stopped at notAfter');
   };
 
@@ -197,7 +201,7 @@ export function startWssRenewal(
       if (clock() >= notAfterMs) {
         void stopTick();
       } else {
-        // Re-arm — the delay was capped at `MAX_TIMEOUT_MS`.
+        // Re-arm — the delay is capped at `MAX_TIMEOUT_MS`.
         scheduleStop(notAfterMs);
       }
     }, delay);
@@ -218,11 +222,40 @@ export function startWssRenewal(
       scheduleAttempt(targetMs);
       return;
     }
-    // One request to the authority at a time
-    // (`MESH_INTERFACE → The IP certificate → "No wait on the
-    // certificate authority holds anything else up"`).
-    if (inFlight) return;
-    inFlight = true;
+    // `MESH_INTERFACE → The IP certificate` — "A listener that
+    // fails to come back is tried again `CERT_RETRY_MS` later under
+    // the certificate already obtained, with no new one asked for
+    // while that one holds". A held certificate before its
+    // half-life with the listener down means the previous wiring
+    // failed: retry the wiring under that certificate, no new
+    // `obtain()`.
+    if (
+      !listenerUp
+      && current !== null
+      && clock() < renewAtMs(current)
+    ) {
+      let wireError: Error | null = null;
+      try {
+        await wireFreshListener(current);
+        listenerUp = true;
+      } catch (e) {
+        wireError = e as Error;
+      }
+      if (stopped) return;
+      if (wireError === null) {
+        pendingRetryAtMs = null;
+        console.error(
+          `wss: certificate obtained, notAfter ${new Date(current.notAfter).toISOString()}`,
+        );
+      } else {
+        pendingRetryAtMs = retryAtAfter(clock(), null);
+        console.error(
+          `wss: renewal failed: wire failed: ${wireError.message}; next attempt ${new Date(pendingRetryAtMs).toISOString()}`,
+        );
+      }
+      scheduleAttempt(nextAttemptMs(current, pendingRetryAtMs));
+      return;
+    }
     let nextCert: IpCertificate | null = null;
     let refusedRetryAtMs: number | null = null;
     let failureMessage: string | null = null;
@@ -242,34 +275,47 @@ export function startWssRenewal(
         refusedRetryAtMs = e.retryAtMs;
       }
       failureMessage = (e as Error).message;
-    } finally {
-      inFlight = false;
     }
-    // A `stop()` after `obtain()` landed wires nothing
-    // (`MESH_INTERFACE → The IP certificate` — the driver's only act
-    // past stop is a stale log the node has shut down to see).
+    // A `stop()` past the `obtain()` wires nothing: `stopped` is
+    // the node shutting down.
     if (stopped) return;
     if (nextCert !== null) {
+      // The certificate is on disk the moment `acmeSource.obtain()`
+      // returns, so a wiring failure keeps it as `current`: the
+      // retry runs the wiring again under the same certificate.
+      current = nextCert;
       if (listenerUp) {
         dispatchRenew(nextCert);
+        pendingRetryAtMs = null;
+        console.error(
+          `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
+        );
+        scheduleStop(nextCert.notAfter);
       } else {
+        let wireError: Error | null = null;
         try {
           await wireFreshListener(nextCert);
           listenerUp = true;
         } catch (e) {
-          failureMessage = `wire failed: ${(e as Error).message}`;
-          nextCert = null;
+          wireError = e as Error;
+        }
+        if (stopped) return;
+        if (wireError === null) {
+          pendingRetryAtMs = null;
+          console.error(
+            `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
+          );
+          scheduleStop(nextCert.notAfter);
+        } else {
+          pendingRetryAtMs = retryAtAfter(clock(), null);
+          console.error(
+            `wss: renewal failed: wire failed: ${wireError.message}; next attempt ${new Date(pendingRetryAtMs).toISOString()}`,
+          );
+          // `scheduleStop` still armed at `nextCert.notAfter` from a
+          // prior success if any; nothing new to arm here while the
+          // listener is down.
         }
       }
-    }
-    if (stopped) return;
-    if (nextCert !== null) {
-      current = nextCert;
-      pendingRetryAtMs = null;
-      console.error(
-        `wss: certificate obtained, notAfter ${new Date(nextCert.notAfter).toISOString()}`,
-      );
-      scheduleStop(nextCert.notAfter);
     } else {
       const failureMs = clock();
       pendingRetryAtMs = retryAtAfter(failureMs, refusedRetryAtMs);

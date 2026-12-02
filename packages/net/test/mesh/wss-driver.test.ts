@@ -647,31 +647,27 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('a failed wiring keeps the certificate and retries the wiring', async () => {
+  it('a failed wiring keeps the certificate and retries the wiring', async () => {
     // `MESH_INTERFACE → The IP certificate` — "A listener that
     // fails to come back is tried again `CERT_RETRY_MS` later under
     // the certificate already obtained, with no new one asked for
     // while that one holds". A `transportManager.listen` rejection
-    // on the first try does not drive a fresh `obtain()`; the
-    // retry wires the same certificate.
+    // keeps the obtained certificate; the retry wires the same
+    // certificate, no new `obtain()`.
     const now = 15_000_000_000_000;
-    vi.setSystemTime(now + 6 * 3_600_000); // clock at 6 h
-    const cert1 = cert(now, now + 10 * 3_600_000); // notAfter at 10 h, past the clock
-    const cert2 = cert(now + 10 * 3_600_000, now + 30 * 3_600_000); // half-life well ahead
+    vi.setSystemTime(now);
+    const good = cert(now, now + 10 * 3_600_000); // half-life at 5 h
     let obtains = 0;
     const source: CertificateSource = {
       async current() {
-        return cert1;
+        return null;
       },
       async obtain() {
         obtains++;
-        return cert2;
+        return good;
       },
     };
     const libp2p = makeLibp2p();
-    await libp2p.components.transportManager.listen(['/ip4/127.0.0.1/tcp/0/tls/ws']);
-    // Make the mock's `listen` reject on its first new call, pass
-    // thereafter.
     const tm = libp2p.components.transportManager;
     const origListen = tm.listen.bind(tm);
     let listenRejects = 1;
@@ -683,23 +679,24 @@ describe('wss driver — timers, dispatches and log lines', () => {
       await origListen(mas);
     };
     const renewal = startWssRenewal(libp2p as unknown as Libp2p, { ip: '127.0.0.1', port: 443, source }, {
-      cert: cert1,
+      cert: null,
     });
     try {
-      // Past the stop (4 h): the listener closes. `obtain()` lands
-      // `cert2` but `listen` rejects — the failure line fires.
-      await vi.advanceTimersByTimeAsync(4 * 3_600_000 + 10 * 1_000);
+      // First attempt fires at once: `obtain()` lands `good`, the
+      // wiring rejects, the failure line fires.
+      await vi.advanceTimersByTimeAsync(100);
       const failLines = (errSpy!.mock.calls as unknown[][])
         .map((c2) => c2.map(String).join(' '))
         .filter((l) => l.includes('wss: renewal failed:'));
       expect(failLines.length).toBe(1);
       expect(failLines[0]).toContain('port 443 in use');
+      expect(obtains).toBe(1);
 
-      // At `+ CERT_RETRY_MS`: the retry uses `cert2`, not a fresh
-      // `obtain()`. The fresh listener carries `cert2`'s PEM.
+      // At `+ CERT_RETRY_MS`: the retry wires the same certificate;
+      // no fresh `obtain()`.
       await vi.advanceTimersByTimeAsync(CERT_RETRY_MS + 1_000);
       expect(obtains).toBe(1);
-      expect(tm.added.length).toBe(1);
+      expect(tm.added.length).toBe(2);
       const addedTransport = tm.added[tm.added.length - 1] as {
         [Symbol.toStringTag]?: string;
       };
@@ -713,7 +710,7 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it.fails('the stop marks the listener down before it waits on close', async () => {
+  it('the stop marks the listener down before it waits on close', async () => {
     // `MESH_INTERFACE → The IP certificate` — the listener is
     // marked down the moment the stop fires. An `obtain()` landing
     // inside the listener's `close()` await goes through the
@@ -736,12 +733,18 @@ describe('wss driver — timers, dispatches and log lines', () => {
       },
     };
     const libp2p = makeLibp2p();
-    // Seed a listener whose `close()` holds until the test releases it.
+    // Seed a listener whose first `close()` holds until the test
+    // releases it; a later call (the fresh-listener path's `remove`
+    // calls `close()` again on an already-closing listener) returns
+    // at once.
+    let closeStarted = false;
     const slowListener: MockListener = {
       getAddrs() {
         return [{ toString: () => '/ip4/127.0.0.1/tcp/0/tls/ws' } as unknown as Multiaddr];
       },
       async close() {
+        if (closeStarted) return;
+        closeStarted = true;
         await new Promise<void>((r) => {
           releaseClose = r;
         });
