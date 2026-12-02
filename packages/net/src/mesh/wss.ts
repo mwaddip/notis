@@ -8,8 +8,8 @@
 // listener through `transportManager.remove` + `.add` + `.listen`.
 // A wiring that fails keeps the certificate as `current` and the
 // retry runs the wiring again with it, no new certificate asked for
-// while that one holds. Node-only: libp2p's node-side WebSocket
-// transport drives Node's https server.
+// before that one's half-life. Node-only: libp2p's node-side
+// WebSocket transport drives Node's https server.
 
 import { webSockets, type WebSocketsComponents } from '@libp2p/websockets';
 import type { Libp2p, Listener } from '@libp2p/interface';
@@ -244,7 +244,7 @@ export function startWssRenewal(
     // `MESH_INTERFACE → The IP certificate` — "A listener that
     // fails to come back is tried again `CERT_RETRY_MS` later under
     // the certificate already obtained, with no new one asked for
-    // while that one holds". A held certificate before its
+    // before that one's half-life". A held certificate before its
     // half-life with the listener down means the previous wiring
     // failed: retry the wiring under that certificate, no new
     // `obtain()`, no new `certificate obtained` line.

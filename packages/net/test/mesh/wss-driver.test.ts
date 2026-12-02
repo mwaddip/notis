@@ -669,8 +669,8 @@ describe('wss driver — timers, dispatches and log lines', () => {
     // `MESH_INTERFACE → The IP certificate` — "A listener that
     // fails to come back is tried again `CERT_RETRY_MS` later under
     // the certificate already obtained, with no new one asked for
-    // while that one holds". The obtained certificate's line fires
-    // before any wiring; a wiring that fails fires a
+    // before that one's half-life". The obtained certificate's
+    // line fires before any wiring; a wiring that fails fires a
     // `listener failed to come back` line; a wire retry obtains
     // nothing, so it prints no `certificate obtained` line.
     const now = 15_000_000_000_000;
