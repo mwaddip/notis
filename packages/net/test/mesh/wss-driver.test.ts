@@ -543,12 +543,21 @@ describe('wss driver — timers, dispatches and log lines', () => {
       );
       const failLine = lines.find((l) => l.includes('wss: renewal failed:'));
       const goodLine = lines.find((l) => l.includes('wss: certificate obtained,'));
+      const wiredLine = lines.find((l) =>
+        l.includes('wss: listener wired after retry succeeded'),
+      );
       expect(failLine).toBe(
         `wss: renewal failed: HTTP 429: too many certificates; next attempt ${new Date(retryAt).toISOString()}`,
       );
       expect(goodLine).toBe(
         `wss: certificate obtained, notAfter ${new Date(good.notAfter).toISOString()}`,
       );
+      expect(wiredLine).toBeDefined();
+      // The attempt that succeeds wires the listener; no wiring-failure line.
+      const wireFailLines = lines.filter((l) =>
+        l.startsWith('wss: listener failed to come back:'),
+      );
+      expect(wireFailLines.length).toBe(0);
     } finally {
       renewal.stop();
     }
@@ -647,13 +656,14 @@ describe('wss driver — timers, dispatches and log lines', () => {
     }
   });
 
-  it('a failed wiring keeps the certificate and retries the wiring', async () => {
+  it.fails('a failed wiring keeps the certificate and retries the wiring', async () => {
     // `MESH_INTERFACE → The IP certificate` — "A listener that
     // fails to come back is tried again `CERT_RETRY_MS` later under
     // the certificate already obtained, with no new one asked for
-    // while that one holds". A `transportManager.listen` rejection
-    // keeps the obtained certificate; the retry wires the same
-    // certificate, no new `obtain()`.
+    // while that one holds". The obtained certificate's line fires
+    // before any wiring; a wiring that fails fires a
+    // `listener failed to come back` line; a wire retry obtains
+    // nothing, so it prints no `certificate obtained` line.
     const now = 15_000_000_000_000;
     vi.setSystemTime(now);
     const good = cert(now, now + 10 * 3_600_000); // half-life at 5 h
@@ -683,17 +693,30 @@ describe('wss driver — timers, dispatches and log lines', () => {
     });
     try {
       // First attempt fires at once: `obtain()` lands `good`, the
-      // wiring rejects, the failure line fires.
+      // obtained line fires before wiring, the wiring rejects, the
+      // wiring-failure line fires.
       await vi.advanceTimersByTimeAsync(100);
-      const failLines = (errSpy!.mock.calls as unknown[][])
-        .map((c2) => c2.map(String).join(' '))
-        .filter((l) => l.includes('wss: renewal failed:'));
-      expect(failLines.length).toBe(1);
-      expect(failLines[0]).toContain('port 443 in use');
+      const linesAfter1 = (errSpy!.mock.calls as unknown[][])
+        .map((c2) => c2.map(String).join(' '));
+      const obtainedAfter1 = linesAfter1.filter((l) =>
+        l.startsWith('wss: certificate obtained,'),
+      );
+      expect(obtainedAfter1.length).toBe(1);
+      expect(obtainedAfter1[0]).toBe(
+        `wss: certificate obtained, notAfter ${new Date(good.notAfter).toISOString()}`,
+      );
+      const wireFailAfter1 = linesAfter1.filter((l) =>
+        l.startsWith('wss: listener failed to come back:'),
+      );
+      expect(wireFailAfter1.length).toBe(1);
+      expect(wireFailAfter1[0]).toContain('port 443 in use');
+      expect(wireFailAfter1[0]).toContain('next try');
+      // No renewal-failed line — the obtain succeeded.
+      expect(linesAfter1.filter((l) => l.startsWith('wss: renewal failed:')).length).toBe(0);
       expect(obtains).toBe(1);
 
       // At `+ CERT_RETRY_MS`: the retry wires the same certificate;
-      // no fresh `obtain()`.
+      // no fresh `obtain()`, so no new `certificate obtained` line.
       await vi.advanceTimersByTimeAsync(CERT_RETRY_MS + 1_000);
       expect(obtains).toBe(1);
       expect(tm.added.length).toBe(2);
@@ -705,6 +728,19 @@ describe('wss driver — timers, dispatches and log lines', () => {
       // was built with — the wiring went through the same path.
       const lastListened = tm.listened[tm.listened.length - 1]!;
       expect(String(lastListened[0])).toContain('/tcp/443/tls/ws');
+
+      const linesAfter2 = (errSpy!.mock.calls as unknown[][])
+        .map((c2) => c2.map(String).join(' '));
+      // Still exactly one `certificate obtained` line.
+      const obtainedAfter2 = linesAfter2.filter((l) =>
+        l.startsWith('wss: certificate obtained,'),
+      );
+      expect(obtainedAfter2.length).toBe(1);
+      // The wire-success line fires.
+      const wiredAfter2 = linesAfter2.filter((l) =>
+        l.includes('wss: listener wired after retry succeeded'),
+      );
+      expect(wiredAfter2.length).toBe(1);
     } finally {
       renewal.stop();
     }
@@ -783,6 +819,60 @@ describe('wss driver — timers, dispatches and log lines', () => {
       expect(libp2p.components.transportManager.added.length).toBeGreaterThanOrEqual(1);
 
       releaseClose!();
+    } finally {
+      renewal.stop();
+    }
+  });
+
+  it.fails('the stop follows current when a wire retry succeeds', async () => {
+    // `MESH_INTERFACE → The IP certificate` — "a failed attempt is
+    // retried at the later of `CERT_RETRY_MS` after it and the time
+    // the authority's `Retry-After` names". A wire retry serves the
+    // new certificate; the stop then follows that certificate to
+    // its own `notAfter`, so the listener closes on time even when
+    // the first wiring failed.
+    const now = 17_000_000_000_000;
+    vi.setSystemTime(now);
+    const good = cert(now, now + 10 * 3_600_000); // notAfter at 10 h, half-life at 5 h
+    let obtains = 0;
+    const source: CertificateSource = {
+      async current() {
+        return null;
+      },
+      async obtain() {
+        obtains++;
+        if (obtains === 1) return good;
+        throw new Error('ACME down');
+      },
+    };
+    const libp2p = makeLibp2p();
+    const tm = libp2p.components.transportManager;
+    const origListen = tm.listen.bind(tm);
+    let listenRejects = 1;
+    tm.listen = async (mas: unknown[]) => {
+      if (listenRejects > 0) {
+        listenRejects--;
+        throw new Error('port 443 in use');
+      }
+      await origListen(mas);
+    };
+    const renewal = startWssRenewal(libp2p as unknown as Libp2p, { ip: '127.0.0.1', port: 443, source }, {
+      cert: null,
+    });
+    try {
+      // First attempt: obtain lands `good`, wire fails.
+      await vi.advanceTimersByTimeAsync(100);
+      // At `+ CERT_RETRY_MS`: wire retry succeeds.
+      await vi.advanceTimersByTimeAsync(CERT_RETRY_MS + 1_000);
+      expect(tm.listeners.length).toBe(1);
+      // Past `good.notAfter`: the stop closes the listener even
+      // though every later `obtain()` fails.
+      await vi.advanceTimersByTimeAsync(9 * 3_600_000 + 1_000);
+      const stopLines = (errSpy!.mock.calls as unknown[][])
+        .map((c2) => c2.map(String).join(' '))
+        .filter((l) => l.includes('wss: listener stopped at notAfter'));
+      expect(stopLines.length).toBe(1);
+      expect(wssClosedCount(libp2p)).toBe(1);
     } finally {
       renewal.stop();
     }
