@@ -277,4 +277,38 @@ describe('acmeSource — the request refusal', () => {
     expect((caught as AcmeRefusedError).status).toBe(429);
     expect(stub.state.newOrderCount, 'two new-order requests seen').toBe(2);
   }, 10_000);
+
+  it.fails('a refused connection reaches the caller as it came', async () => {
+    // Open a port and close it: the connection attempt is refused
+    // (ECONNREFUSED). The error must reach the caller as it came — not
+    // the TypeError acme-client's unpatched handler would throw on
+    // `validateStatus(response)` with no response.
+    const probe = createServer();
+    await new Promise<void>((resolve) =>
+      probe.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+    const stateDir = mkdtempSync(join(tmpdir(), 'net-acme-refusal-'));
+    dirs.push(stateDir);
+    const src = acmeSource({
+      directoryUrl: `http://127.0.0.1:${port}/directory`,
+      ip: '127.0.0.1',
+      stateDir,
+      challengePort: 0,
+    });
+
+    let caught: unknown;
+    try {
+      await src.obtain();
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught, 'not a TypeError').not.toBeInstanceOf(TypeError);
+    const err = caught as Error;
+    expect(err.message, 'the error names the connection refusal').toMatch(
+      /ECONNREFUSED/,
+    );
+  }, 10_000);
 });
