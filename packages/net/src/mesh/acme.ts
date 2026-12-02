@@ -97,28 +97,30 @@ function problemDetail(data: unknown): string {
 
 /**
  * `MESH_INTERFACE → The IP certificate` → "No wait on the certificate
- * authority holds anything else up". One response interceptor is
- * installed ahead of acme-client's own on the module-wide axios
- * instance: it throws `AcmeRefusedError` for a 429 or a 5xx, and a
- * plain `Error` naming the request timeout when the request
- * completes with no response. Every other status reaches acme-client
- * as before, so the 400 `badNonce` retry runs. acme-client's own
- * retry is turned off beside the interceptor so a refusal never
+ * authority holds anything else up". A response interceptor on
+ * acme-client's module-wide axios instance throws `AcmeRefusedError`
+ * for a 429 or a 5xx — acme-client hands those through as fulfilled
+ * responses under `validateStatus: null`, so the interceptor's
+ * fulfilled branch reads them. A response-less error reaches its
+ * caller as it came: acme-client's own local patch returns it
+ * unchanged (`patches/acme-client@5.4.0.patch`), and axios's own
+ * timeout message already names the deadline. Every other status
+ * passes through, so the 400 `badNonce` retry runs. acme-client's
+ * own retry is turned off beside the interceptor so a refusal never
  * compounds.
  */
-interface AcmeAxiosDefaults {
-  acmeSettings: { retryMaxAttempts: number };
-  timeout: number;
-}
-interface AcmeAxiosInterceptorHandler {
-  fulfilled: null;
-  rejected: (e: unknown) => unknown;
-  synchronous: false;
-  runWhen: null;
+interface AcmeAxiosResponse {
+  status: number;
+  data: unknown;
+  headers: Record<string, string | undefined>;
 }
 interface AcmeAxios {
-  defaults: AcmeAxiosDefaults;
-  interceptors: { response: { handlers: AcmeAxiosInterceptorHandler[] } };
+  defaults: { acmeSettings: { retryMaxAttempts: number }; timeout: number };
+  interceptors: {
+    response: {
+      use(onFulfilled: (r: AcmeAxiosResponse) => AcmeAxiosResponse): void;
+    };
+  };
 }
 
 let interceptorInstalled = false;
@@ -128,38 +130,17 @@ function installInterceptor(): void {
   interceptorInstalled = true;
   const axiosInstance = acme.axios as unknown as AcmeAxios;
   axiosInstance.defaults.acmeSettings.retryMaxAttempts = 0;
-  axiosInstance.interceptors.response.handlers.unshift({
-    fulfilled: null,
-    rejected: (error: unknown): unknown => {
-      const err = error as {
-        response?: { status: number; data: unknown; headers: Record<string, string | undefined> };
-        code?: string;
-        message?: string;
-      };
-      const response = err.response;
-      if (response === undefined) {
-        if (err.code === 'ECONNABORTED' || err.code === 'ERR_CANCELED') {
-          const timeout = axiosInstance.defaults.timeout;
-          throw new Error(
-            `ACME request timed out after ${timeout} ms: ${err.message ?? ''}`,
-          );
-        }
-        throw error;
-      }
-      const status = response.status;
-      if (status === 429 || (status >= 500 && status <= 599)) {
-        const receiptMs = Date.now();
-        const retryHeader = response.headers?.['retry-after'];
-        throw new AcmeRefusedError(
-          status,
-          problemDetail(response.data),
-          parseRetryAfter(retryHeader, receiptMs),
-        );
-      }
-      throw error;
-    },
-    synchronous: false,
-    runWhen: null,
+  axiosInstance.interceptors.response.use((response: AcmeAxiosResponse): AcmeAxiosResponse => {
+    const status = response.status;
+    if (status === 429 || (status >= 500 && status <= 599)) {
+      const receiptMs = Date.now();
+      throw new AcmeRefusedError(
+        status,
+        problemDetail(response.data),
+        parseRetryAfter(response.headers?.['retry-after'], receiptMs),
+      );
+    }
+    return response;
   });
 }
 

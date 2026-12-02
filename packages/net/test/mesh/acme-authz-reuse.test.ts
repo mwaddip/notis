@@ -64,7 +64,7 @@ vi.mock('acme-client', () => ({
     // timeout (`MESH_INTERFACE → The IP certificate`).
     axios: {
       defaults: { acmeSettings: { retryMaxAttempts: 5 }, timeout: 0 },
-      interceptors: { response: { handlers: [] } },
+      interceptors: { response: { use: vi.fn() } },
     },
   },
 }));

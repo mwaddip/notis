@@ -278,7 +278,7 @@ describe('acmeSource — the request refusal', () => {
     expect(stub.state.newOrderCount, 'two new-order requests seen').toBe(2);
   }, 10_000);
 
-  it.fails('a refused connection reaches the caller as it came', async () => {
+  it('a refused connection reaches the caller as it came', async () => {
     // Open a port and close it: the connection attempt is refused
     // (ECONNREFUSED). The error must reach the caller as it came — not
     // the TypeError acme-client's unpatched handler would throw on
